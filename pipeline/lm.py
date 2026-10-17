@@ -58,7 +58,7 @@ def load_model(mcfg, lcfg, device):
                                            eos_token_id=tok.eos_id))
     else:
         tok = HFTok(mcfg["hub"])
-        dtype = torch.bfloat16 if cuda and lcfg["method"] == "lora" else torch.float32
+        dtype = torch.bfloat16 if use_bf16(device) and lcfg["method"] == "lora" else torch.float32
         model = AutoModelForCausalLM.from_pretrained(mcfg["hub"], dtype=dtype)
     if lcfg["method"] == "lora":
         from peft import LoraConfig, get_peft_model
@@ -101,8 +101,13 @@ def pad_batch(seqs, pad, device, left=False):
     return ids.to(device), att.to(device)
 
 
+def use_bf16(device):
+    """bf16 을 네이티브로 지원하는 GPU(Ampere 이상, RTX 5070 등)에서만 사용. T4(Colab 무료) 등은 fp32 로 학습."""
+    return device.startswith("cuda") and torch.cuda.is_bf16_supported(including_emulation=False)
+
+
 def autocast(device):
-    return torch.autocast("cuda", dtype=torch.bfloat16) if device.startswith("cuda") else torch.autocast("cpu", enabled=False)
+    return torch.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16(device))
 
 
 def seq_nll(model, batch, n_prompt, pad, device):
