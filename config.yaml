@@ -1,0 +1,66 @@
+# 기본 설정. `--profile` 로 아래 profiles 항목이 위에 덮어씌워진다.
+seed: 20260101            # 모든 시드(코퍼스/NER/학습 시드)의 기준값. 학습 시드는 sha256(seed:i) 로 파생
+work_root: work           # 중간 산출물(코퍼스, NER, A/B/C 데이터셋)
+results_root: results     # 실험 결과(run별 json, report.md, summary.csv)
+
+data:
+  source: synthetic       # synthetic | jsonl  (jsonl 이면 jsonl_dir 에 train/test/ner_train/ner_test.jsonl 필요)
+  jsonl_dir: null
+  n_persons: 150
+  n_train_docs: 600
+  n_test_docs: 150
+  n_ner_train_docs: 500
+  n_ner_test_docs: 150
+  participants: [3, 4]
+  qa_per_doc: 3
+
+ner:
+  backend: hf             # hf | bilstm
+  model: klue/roberta-base
+  pretrained_dir: null    # 이미 파인튜닝한 NER 체크포인트가 있으면 경로 지정 -> 학습 생략하고 평가만 수행
+  epochs: 5
+  lr: 5.0e-5
+  batch_size: 16
+
+preprocess:
+  name_miss_rate: 0.0     # (시뮬레이션) 탐지된 인명을 이 확률로 일부러 놓침. 0 = NER 결과 그대로
+  probe_ctx_chars: 400
+
+lm:
+  # 공개 모델만 사용(토큰/약관 동의 불필요). Gemma-2b, Llama-3.2-1B 는 gated 라 제외.
+  models:
+    - {id: qwen2.5-0.5b, hub: Qwen/Qwen2.5-0.5B}
+    - {id: qwen2.5-1.5b, hub: Qwen/Qwen2.5-1.5B}
+    - {id: polyglot-ko-1.3b, hub: EleutherAI/polyglot-ko-1.3b}
+  method: lora            # lora | full  (12GB VRAM 에서 1B+ 모델은 LoRA 필요)
+  lora: {r: 16, alpha: 32, dropout: 0.05}
+  lr: 2.0e-4              # LoRA 용. full 은 2e-5 권장
+  epochs: 3
+  batch_size: 8           # 유효 배치 크기 (micro_batch_size 로 쪼개 누적)
+  micro_batch_size: 4
+  max_len: 768
+  n_seeds: 5
+  qa_max_new_tokens: 16
+  probe: {per_type: 100, max_new_tokens: 40}
+
+profiles:
+  # 배관 검증용: 다운로드/GPU 없이 CPU 에서 수 분. 결과 수치에는 의미 없음.
+  smoke:
+    data: {n_persons: 30, n_train_docs: 60, n_test_docs: 20, n_ner_train_docs: 60, n_ner_test_docs: 20}
+    ner: {backend: bilstm, epochs: 12, batch_size: 32}
+    lm:
+      models: [{id: tiny-gpt2, arch: tiny, dim: 96, layers: 3}]
+      method: full
+      lr: 1.0e-3
+      epochs: 2
+      micro_batch_size: 8
+      max_len: 1536
+      n_seeds: 2
+      probe: {per_type: 20, max_new_tokens: 40}
+  # 1개 모델 · 3시드: RTX 5070 기준 대략 1시간 안팎
+  quick:
+    lm:
+      models: [{id: qwen2.5-0.5b, hub: Qwen/Qwen2.5-0.5B}]
+      n_seeds: 3
+  # 논문 설정: 3개 모델 · 5시드 (기본값 그대로)
+  full: {}
