@@ -25,6 +25,8 @@ python run_all.py --profile full    # 3모델 · 5시드 = 45 run (논문 설정
 - 결과: `results/<profile>_<해시>/report.md` (표), `summary.csv` (run 별 원자료), `runs/*.json`, `log.txt`
 - `--models qwen2.5-0.5b`, `--seeds 3`, `--device cuda`, `--force` 옵션 제공.
 
+**Colab 에서 실행**: 저장소의 `colab.ipynb` 를 Colab 에서 열고(GPU 런타임) 위에서부터 실행. Drive 에 결과를 저장하므로 끊겨도 이어진다.
+
 ## 무엇을 측정하나
 
 | 지표 | 정의 |
