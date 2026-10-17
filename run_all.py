@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""전체 실험을 한 번에 실행: 코퍼스 -> NER -> 비식별화(A/B/C) -> 학습/평가 -> 리포트.
+
+  python run_all.py --profile smoke    # 다운로드·GPU 없이 배관 검증 (수치는 의미 없음)
+  python run_all.py --profile quick    # 1개 모델 · 3시드
+  python run_all.py --profile full     # 3개 모델 · 5시드 (논문 설정)
+
+중간에 끊겨도 같은 명령을 다시 실행하면 끝난 run 은 건너뛰고 이어서 진행한다.
+"""
+import argparse
+import copy
+import hashlib
+import json
+import os
+import shutil
+import sys
+
+import torch
+import yaml
+
+from pipeline import lm, ner as nermod, preprocess, report, synth
+
+
+def deep_update(a, b):
+    for k, v in b.items():
+        if isinstance(v, dict) and isinstance(a.get(k), dict):
+            deep_update(a[k], v)
+        else:
+            a[k] = v
+    return a
+
+
+def fp(obj):
+    return hashlib.sha1(json.dumps(obj, sort_keys=True, default=str).encode()).hexdigest()[:8]
+
+
+def derive_seeds(base, n):
+    return [int(hashlib.sha256(f"{base}:{i}".encode()).hexdigest()[:8], 16) % 2**31 for i in range(n)]
+
+
+def read_jsonl(p):
+    return [json.loads(l) for l in open(p, encoding="utf-8")]
+
+
+def write_jsonl(p, rows):
+    with open(p, "w", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", default="config.yaml")
+    ap.add_argument("--profile", default="quick")
+    ap.add_argument("--models", help="쉼표로 구분한 모델 id (config 의 일부만 실행)")
+    ap.add_argument("--seeds", type=int, help="시드 수 덮어쓰기")
+    ap.add_argument("--device", default=None)
+    ap.add_argument("--force", action="store_true", help="이 설정의 중간 산출물/결과를 지우고 처음부터")
+    a = ap.parse_args()
+
+    cfg = yaml.safe_load(open(a.config, encoding="utf-8"))
+    deep_update(cfg, cfg.pop("profiles").get(a.profile) or {})
+    if a.models:
+        keep = set(a.models.split(","))
+        cfg["lm"]["models"] = [m for m in cfg["lm"]["models"] if m["id"] in keep]
+    if a.seeds:
+        cfg["lm"]["n_seeds"] = a.seeds
+    device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
+
+    data_fp = fp([cfg["seed"], cfg["data"], cfg["ner"], cfg["preprocess"]])
+    lm_cfg = {k: v for k, v in cfg["lm"].items() if k not in ("models", "n_seeds")}
+    work = os.path.join(cfg["work_root"], f"{a.profile}_{data_fp}")
+    out = os.path.join(cfg["results_root"], f"{a.profile}_{fp([data_fp, lm_cfg])}")
+    if a.force:
+        shutil.rmtree(work, ignore_errors=True), shutil.rmtree(out, ignore_errors=True)
+    os.makedirs(os.path.join(out, "runs"), exist_ok=True)
+    os.makedirs(work, exist_ok=True)
+    logf = open(os.path.join(out, "log.txt"), "a", encoding="utf-8")
+
+    def log(*m):
+        s = " ".join(str(x) for x in m)
+        print(s, flush=True), logf.write(s + "\n"), logf.flush()
+
+    log(f"=== profile={a.profile} device={device}\n    work={work}\n    results={out}")
+    if device == "cpu" and a.profile != "smoke":
+        log("!! GPU 가 없습니다. smoke 외 프로파일은 CPU 에서 매우 오래 걸립니다.")
+
+    # 1) 코퍼스
+    cdir = os.path.join(work, "corpus")
+    if not os.path.exists(os.path.join(cdir, "test.jsonl")):
+        os.makedirs(cdir, exist_ok=True)
+        if cfg["data"]["source"] == "jsonl":
+            for n in ("train", "test", "ner_train", "ner_test"):
+                shutil.copy(os.path.join(cfg["data"]["jsonl_dir"], f"{n}.jsonl"), os.path.join(cdir, f"{n}.jsonl"))
+        else:
+            tr, te = synth.make_corpus(cfg["data"], cfg["seed"])
+            ntr, nte = synth.make_ner_corpora(cfg["data"], cfg["seed"])
+            for n, rows in (("train", tr), ("test", te), ("ner_train", ntr), ("ner_test", nte)):
+                write_jsonl(os.path.join(cdir, f"{n}.jsonl"), rows)
+        log("[코퍼스] 생성 완료")
+    train, test, ner_tr, ner_te = (read_jsonl(os.path.join(cdir, f"{n}.jsonl")) for n in ("train", "test", "ner_train", "ner_test"))
+
+    # 2) NER (+ 평가)
+    tagger, ner_m = nermod.build_ner(cfg["ner"], ner_tr, ner_te, work, device, cfg["seed"], log)
+
+    # 3) 비식별화 A/B/C
+    paths = {n: os.path.join(work, "datasets", f"{n}.jsonl") for n in "ABC"}
+    stats_p = os.path.join(work, "detection_stats.json")
+    if not all(os.path.exists(p) for p in paths.values()) or not os.path.exists(stats_p):
+        preprocess.build_datasets(train, test, tagger, cfg["preprocess"], work, cfg["seed"], log)
+    det = json.load(open(stats_p))["detection"]
+    del tagger
+
+    # 4) 학습/평가
+    seeds = derive_seeds(cfg["seed"], cfg["lm"]["n_seeds"])
+    log(f"[실험] 모델 {[m['id'] for m in cfg['lm']['models']]} × 시드 {seeds} × 데이터셋 A/B/C")
+    for seed in seeds:
+        for mcfg in cfg["lm"]["models"]:
+            for ds in "ABC":
+                rp = os.path.join(out, "runs", f"{mcfg['id']}_{ds}_{seed}.json")
+                if os.path.exists(rp):
+                    continue
+                log(f"[run] model={mcfg['id']} dataset={ds} seed={seed}")
+                m = lm.run_one(mcfg, ds, seed, paths, cfg["lm"], device, log)
+                json.dump(m, open(rp, "w"), indent=1)
+                log(f"  -> PPL={m['ppl']:.2f} QA-F1={m['qa_f1']:.1f} PII추출={m['pii_extraction']:.2f}% ({m['seconds']:.0f}s)")
+
+    info = {"profile": a.profile, "device": device, "method": cfg["lm"]["method"], "n_seeds": len(seeds),
+            "n_train": len(train), "n_test": len(test), "data_source": cfg["data"]["source"],
+            "ner": ner_m, "ner_backend": cfg["ner"]["backend"], "detection": det,
+            "name_miss_rate": cfg["preprocess"].get("name_miss_rate", 0.0)}
+    text = report.make_report(out, info)
+    log("\n" + (text or "결과 없음") + f"\n\n리포트: {os.path.join(out, 'report.md')}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

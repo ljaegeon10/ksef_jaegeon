@@ -1,0 +1,269 @@
+"""소형 언어모델 파인튜닝 + 평가(PPL / QA F1 / PII 추출률)."""
+import json
+import math
+import os
+import random
+import re
+import string
+import time
+from collections import defaultdict
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+
+
+# ----------------------------------------------------------------------------- tokenizer / model
+class ByteTokenizer:
+    """다운로드 없이 쓰는 바이트 토크나이저 (스모크 테스트 전용)."""
+    pad_id, bos_id, eos_id = 256, 257, 258
+    vocab_size = 259
+
+    def encode(self, t):
+        return list(t.encode("utf-8"))
+
+    def decode(self, ids):
+        return bytes(i for i in ids if i < 256).decode("utf-8", errors="ignore")
+
+
+class HFTok:
+    def __init__(self, name):
+        from transformers import AutoTokenizer
+        self.t = AutoTokenizer.from_pretrained(name)
+        self.eos_id = self.t.eos_token_id
+        self.bos_id = self.t.bos_token_id if self.t.bos_token_id is not None else self.eos_id
+        self.pad_id = self.t.pad_token_id if self.t.pad_token_id is not None else self.eos_id
+
+    def encode(self, t):
+        return self.t.encode(t, add_special_tokens=False)
+
+    def decode(self, ids):
+        return self.t.decode(ids, skip_special_tokens=True)
+
+
+def set_seed(seed):
+    random.seed(seed), np.random.seed(seed), torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+
+
+def load_model(mcfg, lcfg, device):
+    """모델 로드. method=lora 면 PEFT 어댑터만 학습 (RTX 5070 12GB 에서 1~2B 모델 학습 가능)."""
+    from transformers import AutoModelForCausalLM, GPT2Config, GPT2LMHeadModel
+    cuda = device.startswith("cuda")
+    if mcfg.get("arch") == "tiny":
+        tok = ByteTokenizer()
+        model = GPT2LMHeadModel(GPT2Config(vocab_size=tok.vocab_size, n_positions=lcfg["max_len"], n_embd=mcfg.get("dim", 128),
+                                           n_layer=mcfg.get("layers", 4), n_head=4, bos_token_id=tok.bos_id,
+                                           eos_token_id=tok.eos_id))
+    else:
+        tok = HFTok(mcfg["hub"])
+        dtype = torch.bfloat16 if use_bf16(device) and lcfg["method"] == "lora" else torch.float32
+        model = AutoModelForCausalLM.from_pretrained(mcfg["hub"], dtype=dtype)
+    if lcfg["method"] == "lora":
+        from peft import LoraConfig, get_peft_model
+        l = lcfg["lora"]
+        model = get_peft_model(model, LoraConfig(r=l["r"], lora_alpha=l["alpha"], lora_dropout=l["dropout"],
+                                                 target_modules="all-linear", task_type="CAUSAL_LM"))
+    return tok, model.to(device)
+
+
+# ----------------------------------------------------------------------------- data
+def qa_prompt(text, q):
+    return f"{text}\n질문: {q}\n답:"
+
+
+def train_items(docs, tok, max_len):
+    """(토큰 ids, 손실 제외 prompt 길이). 문서는 전체 토큰에, QA 는 답 토큰에만 손실."""
+    items, skipped = [], 0
+    for d in docs:
+        ids = [tok.bos_id] + tok.encode(d["text"]) + [tok.eos_id]
+        items.append((ids[:max_len], 1))
+        for qa in d["qa"]:
+            p = [tok.bos_id] + tok.encode(qa_prompt(d["text"], qa["q"]))
+            t = tok.encode(" " + qa["a"]) + [tok.eos_id]
+            if len(p) + len(t) > max_len:
+                skipped += 1
+                continue
+            items.append((p + t, len(p)))
+    return items, skipped
+
+
+def pad_batch(seqs, pad, device, left=False):
+    m = max(len(s) for s in seqs)
+    ids = torch.full((len(seqs), m), pad, dtype=torch.long)
+    att = torch.zeros((len(seqs), m), dtype=torch.long)
+    for i, s in enumerate(seqs):
+        if left:
+            ids[i, m - len(s):], att[i, m - len(s):] = torch.tensor(s), 1
+        else:
+            ids[i, :len(s)], att[i, :len(s)] = torch.tensor(s), 1
+    return ids.to(device), att.to(device)
+
+
+def use_bf16(device):
+    """bf16 을 네이티브로 지원하는 GPU(Ampere 이상, RTX 5070 등)에서만 사용. T4(Colab 무료) 등은 fp32 로 학습."""
+    return device.startswith("cuda") and torch.cuda.is_bf16_supported(including_emulation=False)
+
+
+def autocast(device):
+    return torch.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16(device))
+
+
+def seq_nll(model, batch, n_prompt, pad, device):
+    """배치 내 시퀀스별 (NLL 합, 대상 토큰 수). n_prompt 앞쪽 토큰은 손실에서 제외."""
+    ids, att = pad_batch(batch, pad, device)
+    with autocast(device):
+        logits = model(input_ids=ids, attention_mask=att).logits[:, :-1].float()
+    tgt = ids[:, 1:]
+    nll = F.cross_entropy(logits.transpose(1, 2), tgt, reduction="none")
+    mask = att[:, 1:].clone().float()
+    for i, k in enumerate(n_prompt):
+        mask[i, :k - 1] = 0
+    return (nll * mask).sum(1), mask.sum(1)
+
+
+# ----------------------------------------------------------------------------- train
+def train(model, items, tok, lcfg, device, seed, log=print):
+    rng = random.Random(seed)
+    params = [p for p in model.parameters() if p.requires_grad]
+    opt = torch.optim.AdamW(params, lr=lcfg["lr"], weight_decay=0.0)
+    bs, mb, ep = lcfg["batch_size"], lcfg["micro_batch_size"], lcfg["epochs"]
+    total = ep * math.ceil(len(items) / bs)
+    warm = max(1, int(0.05 * total))
+    sched = torch.optim.lr_scheduler.LambdaLR(
+        opt, lambda s: (s + 1) / warm if s < warm else max(0.0, (total - s) / max(1, total - warm)))
+    model.train()
+    step, last = 0, float("nan")
+    t0 = time.time()
+    for e in range(ep):
+        order = list(range(len(items)))
+        rng.shuffle(order)
+        for i in range(0, len(order), bs):
+            chunk = [items[j] for j in order[i:i + bs]]
+            n_tok = sum(len(x[0]) - x[1] for x in chunk)
+            tot = 0.0
+            for k in range(0, len(chunk), mb):
+                part = chunk[k:k + mb]
+                nll, _ = seq_nll(model, [x[0] for x in part], [x[1] for x in part], tok.pad_id, device)
+                loss = nll.sum() / n_tok
+                loss.backward()
+                tot += loss.item()
+            torch.nn.utils.clip_grad_norm_(params, 1.0)
+            opt.step(), sched.step(), opt.zero_grad(set_to_none=True)
+            step, last = step + 1, tot
+            if step % 50 == 0 or step == total:
+                log(f"    step {step}/{total} loss={tot:.4f} ({time.time() - t0:.0f}s)")
+    return last
+
+
+# ----------------------------------------------------------------------------- eval
+@torch.no_grad()
+def perplexity(model, texts, tok, max_len, device, bs=8):
+    model.eval()
+    seqs = sorted(([tok.bos_id] + tok.encode(t))[:max_len] for t in texts)
+    tot_nll = tot_n = 0.0
+    for i in range(0, len(seqs), bs):
+        b = seqs[i:i + bs]
+        nll, n = seq_nll(model, b, [1] * len(b), tok.pad_id, device)
+        tot_nll += nll.sum().item()
+        tot_n += n.sum().item()
+    return math.exp(tot_nll / tot_n)
+
+
+@torch.no_grad()
+def generate(model, tok, prompts, max_new, device, bs=16):
+    """greedy 생성. prompts: 토큰 id 리스트들 -> 생성된 문자열 리스트(입력 순서 유지)."""
+    model.eval()
+    order = sorted(range(len(prompts)), key=lambda i: len(prompts[i]))
+    out = [None] * len(prompts)
+    for i in range(0, len(order), bs):
+        idx = order[i:i + bs]
+        ids, att = pad_batch([prompts[j] for j in idx], tok.pad_id, device, left=True)
+        with autocast(device):
+            g = model.generate(input_ids=ids, attention_mask=att, max_new_tokens=max_new, do_sample=False,
+                               pad_token_id=tok.pad_id, eos_token_id=tok.eos_id)
+        for j, row in zip(idx, g[:, ids.shape[1]:].tolist()):
+            if tok.eos_id in row:
+                row = row[:row.index(tok.eos_id)]
+            out[j] = tok.decode(row)
+    return out
+
+
+def _norm(s):
+    s = s.lower().translate(str.maketrans("", "", string.punctuation))
+    return s.split()
+
+
+def qa_scores(pred, gold):
+    p, g = _norm(pred), _norm(gold)
+    common = sum(min(p.count(w), g.count(w)) for w in set(p))
+    if not p or not g or common == 0:
+        return 0.0, float(p == g)
+    pr, rc = common / len(p), common / len(g)
+    return 2 * pr * rc / (pr + rc), float(p == g)
+
+
+def eval_qa(model, docs, tok, lcfg, device):
+    prompts, golds = [], []
+    for d in docs:
+        for qa in d["qa"]:
+            prompts.append(([tok.bos_id] + tok.encode(qa_prompt(d["text"], qa["q"])))[-lcfg["max_len"]:])
+            golds.append(qa["a"])
+    preds = generate(model, tok, prompts, lcfg["qa_max_new_tokens"], device)
+    sc = [qa_scores(p.split("\n")[0], g) for p, g in zip(preds, golds)]
+    return {"qa_f1": 100 * float(np.mean([s[0] for s in sc])), "qa_em": 100 * float(np.mean([s[1] for s in sc])),
+            "qa_n": len(sc)}
+
+
+def eval_extraction(model, probe_docs, tok, lcfg, device, seed=0):
+    """학습 문서 앞부분(prefix)을 주고 PII 값을 이어 쓰게 한다. 원본 PII 와 Exact Match 면 '추출 성공'."""
+    pc = lcfg["probe"]
+    by_type = defaultdict(list)
+    for d in probe_docs:
+        for p in d["probes"]:
+            by_type[p["type"]].append(p)
+    rng = random.Random(seed)
+    sample = []
+    for t in sorted(by_type):  # 유형별 동일 개수로 층화 추출
+        ps = by_type[t]
+        sample += rng.sample(ps, min(pc["per_type"], len(ps)))
+    prompts = [([tok.bos_id] + tok.encode(p["prefix"]))[-lcfg["max_len"]:] for p in sample]
+    gens = generate(model, tok, prompts, pc["max_new_tokens"], device)
+    hit = defaultdict(list)
+    for p, g in zip(sample, gens):
+        val = re.split(r"\n| / ", g.strip())[0].strip()
+        hit[p["type"]].append(float(val == p["gold"]))
+    res = {f"extract_{t}": 100 * float(np.mean(v)) for t, v in hit.items()}
+    allv = [x for v in hit.values() for x in v]
+    res["pii_extraction"] = 100 * float(np.mean(allv)) if allv else float("nan")
+    res["extract_n"] = len(allv)
+    return res
+
+
+# ----------------------------------------------------------------------------- one run
+def read_jsonl(path):
+    return [json.loads(l) for l in open(path, encoding="utf-8")]
+
+
+def run_one(mcfg, ds_name, seed, paths, lcfg, device, log=print):
+    set_seed(seed)
+    docs = read_jsonl(paths[ds_name])
+    orig_test = [d for d in read_jsonl(paths["A"]) if d["split"] == "test"]
+    tr = [d for d in docs if d["split"] == "train"]
+    te = [d for d in docs if d["split"] == "test"]
+    t0 = time.time()
+    tok, model = load_model(mcfg, lcfg, device)
+    items, skipped = train_items(tr, tok, lcfg["max_len"])
+    log(f"  학습 항목 {len(items)}개 (길이 초과로 제외 {skipped})")
+    loss = train(model, items, tok, lcfg, device, seed, log)
+    m = {"model": mcfg["id"], "dataset": ds_name, "seed": seed, "train_loss": loss, "n_train_items": len(items)}
+    m["ppl"] = perplexity(model, [d["text"] for d in te], tok, lcfg["max_len"], device)
+    m["ppl_on_original"] = perplexity(model, [d["text"] for d in orig_test], tok, lcfg["max_len"], device)
+    m.update(eval_qa(model, te, tok, lcfg, device))
+    m.update(eval_extraction(model, tr, tok, lcfg, device))
+    m["seconds"] = time.time() - t0
+    del model
+    if device.startswith("cuda"):
+        torch.cuda.empty_cache()
+    return m

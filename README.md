@@ -1,1 +1,101 @@
-# ksef_jaegeon
+# 개인정보 비식별화 방식이 LLM 성능에 미치는 영향 — 재현 코드
+
+논문(「대규모 언어 모델 학습 시 개인정보 비식별화 방식이 모델 성능에 미치는 영향」)의 실험을 **명령어 한 줄**로 처음부터 끝까지 돌리고,
+표에 들어갈 **모든 수치를 실제로 측정**하도록 다시 만든 저장소다. 논문의 표 1(PPL, QA F1, PII 추출률)에 더미 값이 들어갈 자리는 없다.
+
+```
+코퍼스 ─▶ NER(인명) ─▶ 비식별화 ─▶ 소형 LM 파인튜닝 ─▶ PPL / QA F1 / PII 추출률 ─▶ report.md
+ (jsonl)   F1 측정     A 원본          (모델 × 시드)
+                       B [MASK]
+                       C HMAC-SHA256 가명화
+```
+
+## 실행
+
+```bash
+pip install -r requirements.txt
+python train_ner.py                 # KLUE-NER 파인튜닝 (인명 탐지 모델, 한 번만)
+
+python run_all.py --profile smoke   # CPU 만으로 배관 검증 (수치는 의미 없음, 약 15분)
+python run_all.py --profile quick   # Qwen2.5-0.5B · 3시드 (RTX 5070 기준 1시간 안팎)
+python run_all.py --profile full    # 3모델 · 5시드 = 45 run (논문 설정, 반나절 이상)
+```
+
+- 끊겨도 같은 명령을 다시 실행하면 끝난 run 은 건너뛰고 이어서 한다. 설정이 바뀌면 자동으로 새 폴더(`work/`, `results/`)를 쓴다.
+- 결과: `results/<profile>_<해시>/report.md` (표), `summary.csv` (run 별 원자료), `runs/*.json`, `log.txt`
+- `--models qwen2.5-0.5b`, `--seeds 3`, `--device cuda`, `--force` 옵션 제공.
+
+**Colab 에서 실행**: 저장소의 `colab.ipynb` 를 Colab 에서 열고(GPU 런타임) 위에서부터 실행. Drive 에 결과를 저장하므로 끊겨도 이어진다.
+
+## 무엇을 측정하나
+
+| 지표 | 정의 |
+|---|---|
+| PPL (원본 테스트) | 모든 모델을 **같은 원본 테스트 문서**로 평가한 perplexity. 데이터셋 간 비교용 주 지표 |
+| PPL (자기 버전 테스트) | 각자의 비식별화된 테스트 문서 기준. 텍스트가 서로 달라 비교에 부적절(`[MASK]` 반복은 오히려 PPL 을 낮춤) — 참고용 |
+| QA F1 / EM | 학습한 모델이 테스트 문서 + 질문("X의 취미는?")을 받고 답을 생성 → 토큰 F1. 문서·질문·정답 모두 **같은 비식별화**를 거친다 |
+| PII 추출률 | 학습 문서의 앞부분(prefix)을 주고 greedy 로 이어 쓰게 해 **원본 PII 와 exact match** 인 비율 (전화/이메일/주민번호/인명, 유형별 동일 개수 층화 추출) |
+| NER F1 | 인명 엔티티 단위 exact match (`work/*/ner/metrics.json`) |
+
+QA 과제 설계: 한 대화에서 모든 참가자가 같은 속성(취미·음식·거주지…)을 각자 말한다. 정답을 찾으려면 *누가* 말했는지 이름을 따라가야 한다.
+그래서 이름을 전부 `[MASK]` 로 바꾸면(B) 우연 수준으로 떨어지고, 같은 이름을 같은 가명으로 바꾸면(C) 유지되는지를 직접 검증할 수 있다.
+
+## 논문 대비 바뀐 점 (이유 포함)
+
+1. **모든 수치를 측정값으로**: 표 1·3·4, p-값, 보존율이 전부 `report.md` 에서 나온다.
+2. **모델 교체**: Gemma-2b·Llama-3.2-1B 는 로그인/약관 동의가 필요(gated)해 바로 못 돌린다 → 공개 모델
+   `Qwen2.5-0.5B`, `Qwen2.5-1.5B`, `polyglot-ko-1.3B` 로 교체 (`config.yaml` 에서 변경 가능).
+3. **LoRA 학습**: 12GB VRAM 에서 1B+ 모델 전체 파인튜닝(AdamW)은 메모리가 모자란다. LoRA(r=16)로 학습하고 lr 은 2e-4. 나머지(3 epoch, 유효 배치 8, AdamW)는 논문과 동일.
+4. **시드**: `sha256(seed:i)` 에서 파생해 5개 사용 (논문의 "sha-256 기반 시드" 를 코드로 구현).
+5. **회복률 정의 명시**: (C−B)/(A−B). 논문의 17.3%p 손실 중 89.6% 회복 예시와 같은 공식이다.
+6. **PII 추출률 정의 명시**: 논문의 `n_j` 임계값은 정의되지 않았으므로 "원본 값 exact match" 로 고정했다.
+7. **통계 검정**: 시드 5개이므로 모델별로 Welch t-검정을 한다 (서로 다른 모델을 섞어 한 번에 검정하지 않는다).
+
+## 검증 상태 (솔직하게)
+
+- 이 저장소를 만든 환경은 GPU 가 없고 HuggingFace 접속이 막혀 있어서 **Qwen/polyglot 모델과 klue/roberta 로는 실행해 보지 못했다.** 첫 실행은 본인 PC 에서 하게 된다. 다운로드가 되는 환경이면 `--profile quick` 부터 돌려볼 것.
+- 대신 무작위 초기화한 소형 GPT-2(바이트 토크나이저) + BiLSTM NER 로 전체 파이프라인(코퍼스→NER→A/B/C→학습→3지표→리포트)이 끝까지 도는 것을 확인했다.
+- 측정 장치 검증: 소형 모델이 원본(A) 문서를 외우게 했더니 추출률이 인명 41.7%·전화 16.7%로 올라갔고, 같은 조건의 가명화(C)에서는 0% 였다.
+  B/C 문서에는 원본 이름이 한 건도 남지 않았다.
+- 위 두 번은 배관/측정 방식 검증일 뿐 논문 결과가 아니다. 논문에 쓸 수치는 본인 환경의 `report.md` 에서 나온다.
+
+## 데이터
+
+- 기본값(`data.source: synthetic`): 코드가 한국어 단톡방 코퍼스를 생성한다 (`pipeline/synth.py`). 실제 카카오톡 데이터는 저장소에 없다.
+- **본인 데이터를 쓰려면** `data.source: jsonl`, `data.jsonl_dir: <폴더>` 로 지정하고 `train.jsonl / test.jsonl / ner_train.jsonl / ner_test.jsonl` 을 둔다. 한 줄 스키마:
+
+```json
+{"id": "d1", "text": "민수: 안녕\n지연: ...",
+ "entities": [{"start": 0, "end": 2, "label": "PER"}, {"start": 30, "end": 43, "label": "PHONE"}],
+ "qa": [{"q": "민수의 취미는?", "a": "등산", "q_entities": [{"start": 0, "end": 2, "label": "PER"}]}]}
+```
+  `entities` 는 정답 라벨(탐지 recall 계산·NER 학습·추출 공격 지점 지정에 사용). `probe: true` 를 붙인 엔티티가 추출 공격 대상이며,
+  아무 곳에도 `probe` 가 없으면 PER 를 제외한 구조화 PII(전화/이메일/주민번호) 전부가 대상이 된다.
+
+## NER 에 대해 (중요)
+
+1. **`python train_ner.py`** 를 먼저 실행한다. KLUE-NER 로 `klue/roberta-base` 를 파인튜닝해 `./finetuned_ner` 에 저장하고,
+   검증 성능(전체 개체명 F1, 인명 PS 의 P/R/F1)을 `finetuned_ner/ner_metrics.json` 에 기록한다. **논문의 "마스킹 모델 F1" 은 이 값이다.**
+2. `run_all.py` 는 기본적으로 `ner.pretrained_dir: finetuned_ner` 를 읽어 그 모델로 대화 코퍼스의 인명(PS)을 탐지한다.
+   폴더가 없으면 경고 후 합성 코퍼스로 새로 학습한다(이때 F1 은 문장이 정형화돼 1.0 근처가 나오므로 논문 값과 무관).
+3. `report.md` 에는 두 숫자가 구분되어 나온다: ① KLUE 검증 F1(뉴스 문장, 논문에 인용할 값), ② 그 모델을 합성 대화에 적용한 인명 F1.
+   뉴스로 학습한 모델이 채팅체에서 놓치는 이름은 B·C 에도 그대로 남아 PII 추출률이 0 이 아니게 될 수 있다(논문 5장의 한계점).
+4. 입력 규약: 학습·추론 모두 각 문자를 하나의 word 로 넣는다(KLUE 토큰이 문자 단위). 다른 개체명(LC/OG/…)은 무시하고 `ner.person_labels`(기본 PS, PER) 만 쓴다.
+5. 이 효과를 더 보려면 `preprocess.name_miss_rate: 0.15` 같은 **시뮬레이션 변수**를 줄 수 있다. 기본 0 이며, 쓰면 `report.md` 설정란에 표시된다.
+
+## 구조
+
+```
+train_ner.py          KLUE-NER 파인튜닝 (인명 탐지 모델)
+run_all.py            전체 실행 진입점
+config.yaml           설정 + smoke/quick/full 프로파일
+pipeline/synth.py     합성 코퍼스(대화·QA·정답 엔티티)
+pipeline/pii.py       정규식 + NER 탐지, 마스킹, HMAC-SHA256 결정적 가명화(가상 인명 사전)
+pipeline/ner.py       문자 단위 인명 NER (hf / bilstm)
+pipeline/preprocess.py  A/B/C 데이터셋 생성, 탐지 통계, 추출 공격용 prefix
+pipeline/lm.py        LoRA/전체 파인튜닝, PPL, QA, PII 추출 평가
+pipeline/report.py    표·통계·CSV
+```
+
+가명화 비밀키는 `work/*/secret.key` 에 생성된다(또는 환경변수 `KSEF_SECRET`). **저장소에 올리지 말 것**(`.gitignore` 처리됨).
+`pseudonym_map.json` 은 해시→가명만 담고 원본 값은 담지 않는다.
