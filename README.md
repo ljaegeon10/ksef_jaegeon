@@ -14,6 +14,7 @@
 
 ```bash
 pip install -r requirements.txt
+python train_ner.py                 # KLUE-NER 파인튜닝 (인명 탐지 모델, 한 번만)
 
 python run_all.py --profile smoke   # CPU 만으로 배관 검증 (수치는 의미 없음, 약 15분)
 python run_all.py --profile quick   # Qwen2.5-0.5B · 3시드 (RTX 5070 기준 1시간 안팎)
@@ -71,16 +72,19 @@ QA 과제 설계: 한 대화에서 모든 참가자가 같은 속성(취미·음
 
 ## NER 에 대해 (중요)
 
-- 합성 코퍼스는 문장 형태가 정형화되어 NER F1 이 1.0 에 가깝게 나온다. **논문의 0.8532 와 비교할 수 없다.**
-  (평가는 학습 때 못 본 이름 풀로 하지만, 문장 구조가 단순하다.)
-- 이미 파인튜닝한 실제 NER 모델(F1 0.8532)이 있으면 `ner.pretrained_dir` 에 경로를 주면 학습을 건너뛰고 **그 모델로** 전처리하며 평가만 다시 한다.
-  입력 규약: 각 문자를 하나의 word 로 넣고 라벨은 `O / B-* / I-*`. 
-- NER 이 못 찾는 이름은 B·C 에도 그대로 남아 PII 추출률이 0 이 아니게 될 수 있다(논문 5장의 한계점).
-  이 효과를 보려면 `preprocess.name_miss_rate: 0.15` 처럼 **시뮬레이션 변수**를 줄 수 있다. 기본 0 이며, 쓰면 `report.md` 설정란에 표시된다.
+1. **`python train_ner.py`** 를 먼저 실행한다. KLUE-NER 로 `klue/roberta-base` 를 파인튜닝해 `./finetuned_ner` 에 저장하고,
+   검증 성능(전체 개체명 F1, 인명 PS 의 P/R/F1)을 `finetuned_ner/ner_metrics.json` 에 기록한다. **논문의 "마스킹 모델 F1" 은 이 값이다.**
+2. `run_all.py` 는 기본적으로 `ner.pretrained_dir: finetuned_ner` 를 읽어 그 모델로 대화 코퍼스의 인명(PS)을 탐지한다.
+   폴더가 없으면 경고 후 합성 코퍼스로 새로 학습한다(이때 F1 은 문장이 정형화돼 1.0 근처가 나오므로 논문 값과 무관).
+3. `report.md` 에는 두 숫자가 구분되어 나온다: ① KLUE 검증 F1(뉴스 문장, 논문에 인용할 값), ② 그 모델을 합성 대화에 적용한 인명 F1.
+   뉴스로 학습한 모델이 채팅체에서 놓치는 이름은 B·C 에도 그대로 남아 PII 추출률이 0 이 아니게 될 수 있다(논문 5장의 한계점).
+4. 입력 규약: 학습·추론 모두 각 문자를 하나의 word 로 넣는다(KLUE 토큰이 문자 단위). 다른 개체명(LC/OG/…)은 무시하고 `ner.person_labels`(기본 PS, PER) 만 쓴다.
+5. 이 효과를 더 보려면 `preprocess.name_miss_rate: 0.15` 같은 **시뮬레이션 변수**를 줄 수 있다. 기본 0 이며, 쓰면 `report.md` 설정란에 표시된다.
 
 ## 구조
 
 ```
+train_ner.py          KLUE-NER 파인튜닝 (인명 탐지 모델)
 run_all.py            전체 실행 진입점
 config.yaml           설정 + smoke/quick/full 프로파일
 pipeline/synth.py     합성 코퍼스(대화·QA·정답 엔티티)

@@ -58,6 +58,10 @@ def make_report(out_dir, info):
     L.append(f"- 학습 코퍼스: {info['n_train']}개 문서(+QA), 평가: {info['n_test']}개 문서 ({info['data_source']})")
     n = info["ner"]
     L.append(f"- NER({info['ner_backend']}) 엔티티 단위 F1 = **{n['f1']:.4f}** (P {n['precision']:.4f} / R {n['recall']:.4f}, 평가 엔티티 {n['n_entities']}개)")
+    kv = n.get("klue_validation")
+    if kv:
+        L.append(f"  - 위 NER 의 KLUE 검증 성능(`train_ner.py`, 실제 측정): 전체 개체명 F1 **{kv['f1']:.4f}**, 인명(PS) F1 {kv.get('PS_f1', float('nan')):.4f}, "
+                 f"인명 recall {kv.get('PS_recall', float('nan')):.4f}. 위 줄의 F1 은 이 모델을 합성 대화에 적용한 값이다.")
     det = info["detection"]
     L.append("- 전처리 탐지 recall: " + ", ".join(f"{k} {v['recall']:.3f}" for k, v in det.items() if v["recall"] is not None)
              + f" (인명 미탐지 시뮬레이션 rate={info['name_miss_rate']})\n")
