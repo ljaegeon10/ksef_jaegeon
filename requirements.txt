@@ -1,4 +1,7 @@
 torch>=2.3
+datasets
+evaluate
+seqeval
 transformers>=4.56
 peft>=0.13
 numpy

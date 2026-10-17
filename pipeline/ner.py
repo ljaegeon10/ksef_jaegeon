@@ -142,6 +142,7 @@ class HFTagger:
     def __init__(self, cfg, device):
         self.cfg, self.device, self.tok, self.model = cfg, device, None, None
         self.max_len = cfg.get("max_len", 256)
+        self.person = tuple(cfg.get("person_labels", ["PS", "PER"]))  # KLUE 는 PS, 자체 학습은 PER
 
     def _load(self, path):
         from transformers import AutoModelForTokenClassification, AutoTokenizer
@@ -202,7 +203,8 @@ class HFTagger:
                 for pos, w in enumerate(enc.word_ids(j)):
                     if w is not None and w != prev and maps[j]:
                         name = id2[logits[j][pos]]
-                        tags[maps[j][w]] = 1 if name.startswith("B-") else 2 if name.startswith("I-") else 0
+                        if name.split("-", 1)[-1] in self.person:  # LC/OG/DT 등 다른 개체명은 무시
+                            tags[maps[j][w]] = 1 if name.startswith("B-") else 2 if name.startswith("I-") else 0
                     prev = w
                 out.append(decode_tags(t, tags))
         return out
@@ -223,9 +225,14 @@ def build_ner(cfg, train_docs, test_docs, work_dir, device, seed, log=print):
     tagger = get_tagger(cfg, device)
     d = os.path.join(work_dir, "ner")
     meta = os.path.join(d, "metrics.json")
-    if cfg.get("pretrained_dir"):
-        tagger.load(cfg["pretrained_dir"])
-        log(f"[NER] 사전 학습된 체크포인트 사용: {cfg['pretrained_dir']}")
+    pre = cfg.get("pretrained_dir")
+    if pre and not os.path.isdir(pre):
+        log(f"[NER] !! pretrained_dir={pre} 가 없어 이 코퍼스로 새로 학습합니다. "
+            f"KLUE 모델을 쓰려면 먼저 `python train_ner.py` 를 실행하세요.")
+        pre = None
+    if pre:
+        tagger.load(pre)
+        log(f"[NER] 사전 학습된 체크포인트 사용: {pre}")
     elif os.path.exists(meta):
         tagger.load(d)
         log(f"[NER] 캐시된 모델 로드: {d}")
@@ -238,7 +245,12 @@ def build_ner(cfg, train_docs, test_docs, work_dir, device, seed, log=print):
     pred = tagger.predict([t for t, _ in test])
     m = entity_f1([s for _, s in test], pred)
     m["n_entities"] = m["tp"] + m["fn"]
+    ext = os.path.join(pre, "ner_metrics.json") if pre else None
+    if ext and os.path.exists(ext):  # train_ner.py 가 저장한 KLUE 검증 성능(실제 값)
+        m["klue_validation"] = json.load(open(ext))
     os.makedirs(d, exist_ok=True)
     json.dump(m, open(meta, "w"), indent=1)
-    log(f"[NER] 평가(엔티티 단위 exact match) F1={m['f1']:.4f} P={m['precision']:.4f} R={m['recall']:.4f}")
+    log(f"[NER] 대화 코퍼스 평가(인명, 엔티티 단위 exact match) F1={m['f1']:.4f} P={m['precision']:.4f} R={m['recall']:.4f}")
+    if "klue_validation" in m:
+        log(f"[NER] KLUE 검증 F1(전체 개체명, seqeval)={m['klue_validation']['f1']:.4f}, 인명(PS) F1={m['klue_validation'].get('PS_f1', float('nan')):.4f}")
     return tagger, m

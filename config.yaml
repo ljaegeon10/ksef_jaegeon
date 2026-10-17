@@ -17,7 +17,8 @@ data:
 ner:
   backend: hf             # hf | bilstm
   model: klue/roberta-base
-  pretrained_dir: null    # 이미 파인튜닝한 NER 체크포인트가 있으면 경로 지정 -> 학습 생략하고 평가만 수행
+  pretrained_dir: finetuned_ner   # `python train_ner.py` 가 만드는 KLUE-NER 모델. 폴더가 없으면 합성 코퍼스로 새로 학습
+  person_labels: [PS, PER]        # 인명으로 취급할 라벨(KLUE 는 PS)
   epochs: 5
   lr: 5.0e-5
   batch_size: 16
@@ -47,7 +48,7 @@ profiles:
   # 배관 검증용: 다운로드/GPU 없이 CPU 에서 수 분. 결과 수치에는 의미 없음.
   smoke:
     data: {n_persons: 30, n_train_docs: 60, n_test_docs: 20, n_ner_train_docs: 60, n_ner_test_docs: 20}
-    ner: {backend: bilstm, epochs: 12, batch_size: 32}
+    ner: {backend: bilstm, pretrained_dir: null, epochs: 12, batch_size: 32}
     lm:
       models: [{id: tiny-gpt2, arch: tiny, dim: 96, layers: 3}]
       method: full
