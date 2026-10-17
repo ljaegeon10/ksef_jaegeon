@@ -1,0 +1,7 @@
+torch>=2.3
+transformers>=4.56
+peft>=0.13
+numpy
+scipy
+pyyaml
+accelerate
