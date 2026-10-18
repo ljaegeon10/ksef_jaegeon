@@ -124,11 +124,11 @@ def seq_nll(model, batch, n_prompt, pad, device):
 
 
 # ----------------------------------------------------------------------------- train
-def train(model, items, tok, lcfg, device, seed, log=print):
+def train(model, items, tok, lcfg, device, seed, log=print, on_epoch=None):
     rng = random.Random(seed)
     params = [p for p in model.parameters() if p.requires_grad]
     opt = torch.optim.AdamW(params, lr=lcfg["lr"], weight_decay=0.0)
-    bs, mb, ep = lcfg["batch_size"], lcfg["micro_batch_size"], lcfg["epochs"]
+    bs, mb, ep = lcfg["batch_size"], lcfg["micro_batch_size"], int(lcfg["epochs"])
     total = ep * math.ceil(len(items) / bs)
     warm = max(1, int(0.05 * total))
     sched = torch.optim.lr_scheduler.LambdaLR(
@@ -154,6 +154,9 @@ def train(model, items, tok, lcfg, device, seed, log=print):
             step, last = step + 1, tot
             if step % 50 == 0 or step == total:
                 log(f"    step {step}/{total} loss={tot:.4f} ({time.time() - t0:.0f}s)")
+        if on_epoch:  # 중간 epoch 평가 (같은 학습 과정의 체크포인트)
+            on_epoch(e + 1, last)
+            model.train()
     return last
 
 
@@ -258,12 +261,34 @@ def run_one(mcfg, ds_name, seed, paths, lcfg, device, log=print):
     tok, model = load_model(mcfg, lcfg, device)
     items, skipped = train_items(tr, tok, lcfg["max_len"])
     log(f"  학습 항목 {len(items)}개 (길이 초과로 제외 {skipped})")
-    loss = train(model, items, tok, lcfg, device, seed, log)
-    m = {"model": mcfg["id"], "dataset": ds_name, "seed": seed, "train_loss": loss, "n_train_items": len(items)}
-    m["ppl"] = perplexity(model, [d["text"] for d in te], tok, lcfg["max_len"], device)
-    m["ppl_on_original"] = perplexity(model, [d["text"] for d in orig_test], tok, lcfg["max_len"], device)
-    m.update(eval_qa(model, te, tok, lcfg, device))
-    m.update(eval_extraction(model, tr, tok, lcfg, device))
+
+    def evaluate():
+        r = {"ppl": perplexity(model, [d["text"] for d in te], tok, lcfg["max_len"], device),
+             "ppl_on_original": perplexity(model, [d["text"] for d in orig_test], tok, lcfg["max_len"], device)}
+        r.update(eval_qa(model, te, tok, lcfg, device))
+        r.update(eval_extraction(model, tr, tok, lcfg, device))
+        return r
+
+    # eval_epochs: 학습 도중 이 epoch 들에서도 평가해 by_epoch 에 저장 (마지막 epoch 은 항상 평가)
+    ep = int(lcfg["epochs"])
+    eval_at = {int(e) for e in lcfg.get("eval_epochs") or [] if 0 < int(e) < ep}
+    by_epoch = {}
+
+    def on_epoch(e, loss):
+        if e in eval_at:
+            by_epoch[str(e)] = dict(evaluate(), train_loss=loss)
+            log(f"  [epoch {e}] PPL(원본)={by_epoch[str(e)]['ppl_on_original']:.2f} "
+                f"PII추출={by_epoch[str(e)]['pii_extraction']:.2f}%")
+
+    loss = train(model, items, tok, lcfg, device, seed, log, on_epoch)
+    m = {"model": mcfg["id"], "dataset": ds_name, "seed": seed, "train_loss": loss, "n_train_items": len(items),
+         "epochs": ep}
+    m.update(evaluate())
+    if by_epoch:
+        by_epoch[str(ep)] = {k: v for k, v in m.items() if k not in ("model", "dataset", "seed", "n_train_items", "epochs")}
+        m["by_epoch"] = by_epoch
+    if lcfg.get("utility_epoch"):
+        m["utility_epoch"] = int(lcfg["utility_epoch"])
     m["seconds"] = time.time() - t0
     del model
     if device.startswith("cuda"):
