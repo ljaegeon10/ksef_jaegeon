@@ -5,3 +5,4 @@ results/runs/
 *.key
 .venv/
 data/
+compare_samples*.tsv
