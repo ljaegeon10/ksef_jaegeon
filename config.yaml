@@ -70,6 +70,10 @@ profiles:
   # 논문 설정: 3개 모델 · 5시드 (기본값 그대로)
   full: {}
   # 카카오톡 최종 데이터(오리지널/제거/치환)로 3개 모델 실험. abc_dir 는 명령줄 --abc-dir 로 덮어쓸 수 있음
+  # 학습량은 원본(A)만으로 정함 (Qwen2.5-0.5B, 시드 1): epoch 3 / 10 / 20 → PII 추출 0.33 / 2.0 / 41.0 %,
+  # 원본 테스트 PPL 31.9 / 67.6 / 248.6. 3 epoch 에서는 암기가 거의 없어 비식별화 효과를 측정할 수 없으므로
+  # 한 번의 20 epoch 학습에서 3·10·20 epoch 체크포인트를 모두 평가한다:
+  #   언어 유창성(PPL) = utility_epoch(3) 시점, 개인정보 추출률 = 마지막(20) 시점 (최악의 암기 조건)
   kakao:
     data: {source: abc, lines_per_doc: 20}
-    lm: {n_seeds: 3}
+    lm: {n_seeds: 3, epochs: 20, eval_epochs: [3, 10], utility_epoch: 3}

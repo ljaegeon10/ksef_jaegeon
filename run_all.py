@@ -58,7 +58,7 @@ def main():
     ap.add_argument("--force", action="store_true", help="이 설정의 중간 산출물/결과를 지우고 처음부터")
     ap.add_argument("--abc-dir", help="오리지널/제거/치환 폴더 경로 (data.source=abc)")
     ap.add_argument("--datasets", default="ABC", help="학습할 데이터셋 (예: A = 원본만, 학습량 정하기용 예비 실험)")
-    ap.add_argument("--epochs", type=float, help="lm.epochs 덮어쓰기")
+    ap.add_argument("--epochs", type=int, help="lm.epochs 덮어쓰기")
     ap.add_argument("--lr", type=float, help="lm.lr 덮어쓰기")
     ap.add_argument("--ner-metrics", help="train_ner.py 의 ner_metrics.json (리포트 표시용)")
     a = ap.parse_args()

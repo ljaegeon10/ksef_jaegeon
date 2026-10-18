@@ -58,6 +58,15 @@ def table(head, rows):
         "\n".join("| " + " | ".join(r) + " |" for r in rows) + "\n"
 
 
+def use_utility_epoch(r):
+    """utility_epoch 이 있으면 PPL 은 그 시점 값으로, 추출률은 마지막 epoch 값으로 쓴다 (pipeline/report.py 와 같음)."""
+    u = r.get("by_epoch", {}).get(str(r.get("utility_epoch")))
+    if u:
+        r["ppl_final"], r["ppl_on_original_final"] = r["ppl"], r["ppl_on_original"]
+        r["ppl"], r["ppl_on_original"] = u["ppl"], u["ppl_on_original"]
+    return r
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--results", required=True, help="run_all.py 결과 폴더 (runs/ 가 들어 있는 곳)")
@@ -65,7 +74,7 @@ def main():
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
 
-    runs = [json.load(open(p)) for p in sorted(glob.glob(os.path.join(a.results, "runs", "*.json")))]
+    runs = [use_utility_epoch(json.load(open(p))) for p in sorted(glob.glob(os.path.join(a.results, "runs", "*.json")))]
     if not runs:
         raise SystemExit(f"{a.results}/runs 에 결과가 없습니다")
     if any(r.get("is_dummy") for r in runs):
@@ -84,6 +93,12 @@ def main():
     L = ["# 실험 결과 (논문용 정리)\n",
          f"> 자동 생성: `tools/paper_report.py` · 결과 폴더 `{a.results}` · 모델 {len(models)}개 × 시드 {len(seeds)}개 × 데이터셋 3종 = {len(runs)}회 학습.",
          "> 모든 수치는 실제 측정값이며 '평균 ± 표준편차(시드 간)'다. PPL 은 세 데이터셋 모두 **같은 원본 테스트 문서**로 평가했다.\n"]
+    ue = {r.get("utility_epoch") for r in runs if r.get("by_epoch")}
+    ep = {r.get("epochs") for r in runs}
+    if len(ue) == 1 and None not in ue:
+        L.append(f"> 학습량: 한 번의 {max(e for e in ep if e)} epoch 학습에서 체크포인트를 평가했다. "
+                 f"**언어 유창성(PPL)은 {ue.pop()} epoch 시점**, **개인정보 추출률은 마지막 epoch 시점**(최악의 암기 조건) 값이다. "
+                 "epoch 별 전체 값은 표 5.\n")
 
     # NER
     if a.ner_metrics and os.path.exists(a.ner_metrics):
@@ -144,6 +159,22 @@ def main():
     types = sorted({k[8:] for r in runs for k in r if k.startswith("extract_") and k != "extract_n"})
     L.append("## 표 4. 개인정보 유형별 추출률 (%)\n")
     L.append(table(["데이터셋"] + types, [[DS[d]] + [ms(col(pooled[d], "extract_" + t)) for t in types] for d in "ABC"]))
+
+    # 표 5: 학습량(epoch)에 따른 변화
+    eps = sorted({int(e) for r in runs for e in r.get("by_epoch", {})})
+    if eps:
+        L.append("## 표 5. 학습량(epoch)에 따른 PPL 과 추출률 변화 (모델별, 시드 평균)\n")
+        rows = []
+        for m in models:
+            for d in "ABC":
+                rs = [r for r in g[(m, d)] if r.get("by_epoch")]
+                if rs:
+                    rows.append([MODEL_NAME.get(m, m), DS[d]]
+                                + [f"{mean([r['by_epoch'][str(e)]['ppl_on_original'] for r in rs if str(e) in r['by_epoch']]):.2f} / "
+                                   f"{mean([r['by_epoch'][str(e)]['pii_extraction'] for r in rs if str(e) in r['by_epoch']]):.2f}%"
+                                   for e in eps])
+        L.append(table(["모델", "데이터셋"] + [f"{e} epoch (PPL / 추출률)" for e in eps], rows))
+        L.append("각 칸: 원본 테스트 PPL / 개인정보 추출률. 같은 학습 과정의 epoch 별 체크포인트 값이다.\n")
 
     # 서술 초안
     def pct(x, y):

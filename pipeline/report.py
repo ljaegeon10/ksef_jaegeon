@@ -21,7 +21,16 @@ def ms(v, nd):
 
 
 def load_runs(run_dir):
-    return [json.load(open(p)) for p in sorted(glob.glob(os.path.join(run_dir, "*.json")))]
+    return [use_utility_epoch(json.load(open(p))) for p in sorted(glob.glob(os.path.join(run_dir, "*.json")))]
+
+
+def use_utility_epoch(r):
+    """utility_epoch 이 있으면 PPL 은 그 시점 값으로, 추출률은 마지막 epoch 값으로 쓴다."""
+    u = r.get("by_epoch", {}).get(str(r.get("utility_epoch")))
+    if u:
+        r["ppl_final"], r["ppl_on_original_final"] = r["ppl"], r["ppl_on_original"]
+        r["ppl"], r["ppl_on_original"] = u["ppl"], u["ppl_on_original"]
+    return r
 
 
 def table(rows, cols):
