@@ -20,7 +20,7 @@ data:
 ner:
   backend: hf             # hf | bilstm
   model: klue/roberta-base
-  pretrained_dir: finetuned_ner   # train_ner.py 결과 폴더 또는 HF 허브 id(예: LA2CA/detact_ner). 없으면 합성 코퍼스로 새로 학습
+  pretrained_dir: LA2CA/detact_ner_large   # 최종 NER (klue/roberta-large, 문장 단위, KLUE 검증 PS F1 0.919). private 이라 huggingface-cli login 필요. 로컬 폴더도 가능
   person_labels: [PS, PER]        # 인명으로 취급할 라벨(KLUE 는 PS)
   ps_bias: 0.0                    # 인명 로짓 가산값. 키우면 이름을 덜 놓치고(recall↑) 오탐이 늘어남(precision↓)
   epochs: 5
