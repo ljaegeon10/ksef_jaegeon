@@ -296,8 +296,8 @@ def build_ner(cfg, train_docs, test_docs, work_dir, device, seed, log=print):
         tagger.fit(ex, seed)
         tagger.save(d)
     test = [x for doc in test_docs for x in doc_lines(doc)]
-    pred = tagger.predict([t for t, _ in test])
-    m = entity_f1([s for _, s in test], pred)
+    pred = tagger.predict([t for t, _ in test]) if test else []
+    m = entity_f1([s for _, s in test], pred)  # 대화 NER 평가셋이 없으면 0 으로 기록됨
     m["n_entities"] = m["tp"] + m["fn"]
     ext = os.path.join(pre, "ner_metrics.json") if pre and os.path.isdir(pre) else None
     if ext and os.path.exists(ext):  # train_ner.py 가 저장한 KLUE 검증 성능(실제 값)

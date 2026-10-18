@@ -210,6 +210,8 @@ def eval_qa(model, docs, tok, lcfg, device):
         for qa in d["qa"]:
             prompts.append(([tok.bos_id] + tok.encode(qa_prompt(d["text"], qa["q"])))[-lcfg["max_len"]:])
             golds.append(qa["a"])
+    if not prompts:  # QA 가 없는 데이터 (예: 카카오톡 메시지만 있는 경우)
+        return {"qa_f1": float("nan"), "qa_em": float("nan"), "qa_n": 0}
     preds = generate(model, tok, prompts, lcfg["qa_max_new_tokens"], device)
     sc = [qa_scores(p.split("\n")[0], g) for p, g in zip(preds, golds)]
     return {"qa_f1": 100 * float(np.mean([s[0] for s in sc])), "qa_em": 100 * float(np.mean([s[1] for s in sc])),

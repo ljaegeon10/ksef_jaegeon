@@ -14,6 +14,8 @@ METRICS = [("ppl_on_original", "PPL (원본 테스트)", 2), ("ppl", "PPL (자�
 
 def ms(v, nd):
     v = np.asarray(v, float)
+    if v.size == 0 or np.isnan(v).all():
+        return "-"
     sd = v.std(ddof=1) if len(v) > 1 else 0.0
     return f"{v.mean():.{nd}f} ± {sd:.{nd}f}"
 
@@ -57,7 +59,10 @@ def make_report(out_dir, info):
     L.append(f"- 장치: {info['device']} / 방식: {info['method']} / 모델: {', '.join(models)} / 시드 수: {info['n_seeds']}")
     L.append(f"- 학습 코퍼스: {info['n_train']}개 문서(+QA), 평가: {info['n_test']}개 문서 ({info['data_source']})")
     n = info["ner"]
-    L.append(f"- NER({info['ner_backend']}) 엔티티 단위 F1 = **{n['f1']:.4f}** (P {n['precision']:.4f} / R {n['recall']:.4f}, 평가 엔티티 {n['n_entities']}개)")
+    if n.get("n_entities"):
+        L.append(f"- NER({info['ner_backend']}) 대화 평가셋 엔티티 단위 F1 = **{n['f1']:.4f}** (P {n['precision']:.4f} / R {n['recall']:.4f}, 평가 엔티티 {n['n_entities']}개)")
+    else:
+        L.append(f"- NER({info['ner_backend']}): 대화 평가셋 없음 (아래 KLUE 검증 지표 참고)")
     kv = n.get("klue_validation")
     if kv:
         L.append(f"  - 위 NER 의 KLUE 검증 성능(`train_ner.py`, 실제 측정): 전체 개체명 F1 **{kv['f1']:.4f}**, 인명(PS) F1 {kv.get('PS_f1', float('nan')):.4f}, "

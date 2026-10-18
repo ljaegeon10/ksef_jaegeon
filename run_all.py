@@ -90,8 +90,12 @@ def main():
     if not os.path.exists(os.path.join(cdir, "test.jsonl")):
         os.makedirs(cdir, exist_ok=True)
         if cfg["data"]["source"] == "jsonl":
-            for n in ("train", "test", "ner_train", "ner_test"):
-                shutil.copy(os.path.join(cfg["data"]["jsonl_dir"], f"{n}.jsonl"), os.path.join(cdir, f"{n}.jsonl"))
+            for n in ("train", "test", "ner_train", "ner_test"):  # ner_* 는 선택 (사전 학습 NER 을 쓸 때)
+                f = os.path.join(cfg["data"]["jsonl_dir"], f"{n}.jsonl")
+                if os.path.exists(f):
+                    shutil.copy(f, os.path.join(cdir, f"{n}.jsonl"))
+                else:
+                    open(os.path.join(cdir, f"{n}.jsonl"), "w").close()
         else:
             tr, te = synth.make_corpus(cfg["data"], cfg["seed"])
             ntr, nte = synth.make_ner_corpora(cfg["data"], cfg["seed"])
