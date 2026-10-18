@@ -99,18 +99,22 @@ def build_html(a):
 def interactive(a):
     import torch
     from pipeline.ner import HFTagger
+    from pipeline.name_filter import is_not_name
     from pipeline.pii import regex_spans
     tg = HFTagger({"person_labels": ["PS", "PER"], "ps_bias": a.ps_bias, "max_len": 256},
                   "cuda" if torch.cuda.is_available() else "cpu")
     tg.load(a.ner)
 
     def show(t):
-        sp = sorted([(s, e, "이름") for s, e in tg.predict([t])[0]] + [(s, e, lab) for s, e, lab in regex_spans(t)])
+        found = tg.predict([t])[0]
+        kept = [(s, e) for s, e in found if a.no_name_filter or not is_not_name(t[s:e])]
+        dropped = [t[s:e] for s, e in found if (s, e) not in kept]
+        sp = sorted([(s, e, "이름") for s, e in kept] + [(s, e, lab) for s, e, lab in regex_spans(t)])
         marked, last = "", 0
         for s, e, lab in sp:
             marked += t[last:s] + f"[{t[s:e]}:{lab}]"
             last = e
-        print(marked + t[last:])
+        print(marked + t[last:] + (f"   (필터로 제외: {', '.join(dropped)})" if dropped else ""))
 
     if a.text:
         show(a.text)
@@ -135,6 +139,7 @@ def main():
     ap.add_argument("--ner", help="직접 입력 모드: NER 모델 폴더 또는 허브 id")
     ap.add_argument("--text", help="직접 입력 모드: 확인할 문장 하나")
     ap.add_argument("--ps-bias", type=float, default=0.0)
+    ap.add_argument("--no-name-filter", action="store_true", help="직접 입력 모드에서 채팅체 오탐 필터를 끈다")
     a = ap.parse_args()
     if a.ner:
         interactive(a)

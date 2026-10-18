@@ -58,6 +58,7 @@ def main():
     ap.add_argument("--ps-bias", type=float, default=0.0)
     ap.add_argument("--device", default=None)
     ap.add_argument("--compare-with", default=None, help="기존 ksef 폴더 (제거 데이터와 일치율 비교)")
+    ap.add_argument("--no-name-filter", action="store_true", help="채팅체 오탐 제거 규칙(ㅇㅃㄴ, 야야야 등)을 끈다")
     a = ap.parse_args()
 
     import torch
@@ -71,7 +72,7 @@ def main():
 
     src_dir = find_dir(a.src, "오리지널")
     splits = {s: read(os.path.join(src_dir, f"{s}.jsonl")) for s in ("train", "test")}
-    det = Detector(ner)
+    det = Detector(ner, name_filter=not a.no_name_filter)
     spans = {s: det.detect_many(t) for s, t in splits.items()}
 
     names = {t[x:y] for s in splits for t, sp in zip(splits[s], spans[s]) for x, y, lab in sp if lab == "PER"}
@@ -89,6 +90,7 @@ def main():
                 stats["detected"].setdefault(s, {}).setdefault(lab, 0)
                 stats["detected"][s][lab] += 1
     stats["unique_names"] = len(names)
+    stats["filtered_non_names"] = det.filtered  # 이름이 아니라고 걸러낸 NER 결과 수
     pseudo.save(os.path.join(a.out, "pseudonym_map.json"))
 
     if a.compare_with:  # 기존 제거 데이터의 [NAME] 위치와 비교

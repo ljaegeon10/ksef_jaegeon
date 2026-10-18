@@ -7,6 +7,7 @@ import random
 import re
 import secrets
 
+from .name_filter import is_not_name
 from .synth import PSEUDO_SYLLABLES, SURNAMES
 
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
@@ -27,12 +28,14 @@ def regex_spans(text):
 class Detector:
     """정규식(구조화 PII) + NER(인명). 겹치면 정규식 우선."""
 
-    def __init__(self, ner=None, name_miss_rate=0.0, seed=0):
+    def __init__(self, ner=None, name_miss_rate=0.0, seed=0, name_filter=True):
         """name_miss_rate: 탐지된 인명을 확률적으로 놓치게 하는 '시뮬레이션' 변수(기본 0).
         NER 성능이 낮을 때의 유출 위험을 민감도 분석하기 위한 것이며, 실제 NER 성능 측정과는 별개다."""
         self.ner = ner
         self.miss = name_miss_rate
         self.rng = random.Random(seed)
+        self.name_filter = name_filter  # 채팅체 오탐(ㅇㅃㄴ, 야야야, 헐 ...) 제거 규칙 (pipeline/name_filter.py)
+        self.filtered = 0
 
     def detect_many(self, texts):
         names = [[] for _ in texts]
@@ -44,7 +47,11 @@ class Detector:
                     lines.append(ln), owners.append((i, off))
                     off += len(ln) + 1
             for (i, off), spans in zip(owners, self.ner.predict(lines)):
-                names[i] += [(s + off, e + off, "PER") for s, e in spans]
+                for s, e in spans:
+                    if self.name_filter and is_not_name(texts[i][s + off:e + off]):
+                        self.filtered += 1
+                        continue
+                    names[i].append((s + off, e + off, "PER"))
         out = []
         for t, nm in zip(texts, names):
             rs = regex_spans(t)
