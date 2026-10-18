@@ -74,13 +74,17 @@ QA 과제 설계: 한 대화에서 모든 참가자가 같은 속성(취미·음
 
 ## NER 에 대해 (중요)
 
-1. **`python train_ner.py`** 를 먼저 실행한다. KLUE-NER 로 `klue/roberta-base` 를 파인튜닝해 `./finetuned_ner` 에 저장하고,
-   검증 성능(전체 개체명 F1, 인명 PS 의 P/R/F1)을 `finetuned_ner/ner_metrics.json` 에 기록한다. **논문의 "마스킹 모델 F1" 은 이 값이다.**
-2. `run_all.py` 는 기본적으로 `ner.pretrained_dir: finetuned_ner` 를 읽어 그 모델로 대화 코퍼스의 인명(PS)을 탐지한다.
+1. **`python train_ner.py`** 로 KLUE-NER 파인튜닝 → `./finetuned_ner`. 결과는 `ner_metrics.json` 에 글자 단위 기준으로 저장된다
+   (전체 F1, 인명 PS 의 P/R/F1, PS bias 를 0~3 으로 바꿨을 때의 P/R 변화). 주요 옵션:
+   - `--model klue/roberta-large` : 큰 모델
+   - `--mode sentence` : 문장을 통째로 토크나이즈 (기본 `char` 는 글자 하나씩)
+   - `--epochs 10 --lr 3e-5 --batch 8 --grad-accum 2` : 최적 체크포인트는 PS F1 기준, early stopping 2
+   - `--eval-only LA2CA/detact_ner` : 학습 없이 기존 모델 평가 (private 이면 `huggingface-cli login` 먼저)
+2. `run_all.py` 는 기본적으로 `ner.pretrained_dir: finetuned_ner`(폴더 또는 `LA2CA/detact_ner` 같은 허브 id)를 읽어 그 모델로 대화 코퍼스의 인명(PS)을 탐지한다.
    폴더가 없으면 경고 후 합성 코퍼스로 새로 학습한다(이때 F1 은 문장이 정형화돼 1.0 근처가 나오므로 논문 값과 무관).
 3. `report.md` 에는 두 숫자가 구분되어 나온다: ① KLUE 검증 F1(뉴스 문장, 논문에 인용할 값), ② 그 모델을 합성 대화에 적용한 인명 F1.
    뉴스로 학습한 모델이 채팅체에서 놓치는 이름은 B·C 에도 그대로 남아 PII 추출률이 0 이 아니게 될 수 있다(논문 5장의 한계점).
-4. 입력 규약: 학습·추론 모두 각 문자를 하나의 word 로 넣는다(KLUE 토큰이 문자 단위). 다른 개체명(LC/OG/…)은 무시하고 `ner.person_labels`(기본 PS, PER) 만 쓴다.
+4. 입력 방식은 `train_ner.py` 가 남긴 `ksef_ner.json` 을 보고 학습 때와 똑같이 맞춘다(없으면 글자 단위). 다른 개체명(LC/OG/…)은 무시하고 `ner.person_labels`(기본 PS, PER) 만 쓴다. `ner.ps_bias` 를 올리면 이름을 덜 놓친다(대신 오탐 증가) — 값은 `ner_metrics.json` 의 `ps_bias_sweep` 을 보고 고른다.
 5. 이 효과를 더 보려면 `preprocess.name_miss_rate: 0.15` 같은 **시뮬레이션 변수**를 줄 수 있다. 기본 0 이며, 쓰면 `report.md` 설정란에 표시된다.
 
 ## 구조
