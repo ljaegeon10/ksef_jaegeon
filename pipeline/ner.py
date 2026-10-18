@@ -143,14 +143,19 @@ class HFTagger:
         self.cfg, self.device, self.tok, self.model = cfg, device, None, None
         self.max_len = cfg.get("max_len", 256)
         self.person = tuple(cfg.get("person_labels", ["PS", "PER"]))  # KLUE 는 PS, 자체 학습은 PER
+        self.ps_bias = float(cfg.get("ps_bias", 0.0))  # 인명 로짓에 더할 값 (>0 이면 recall 상승, precision 하락)
+        self.mode = "char"
 
     def _load(self, path):
         from transformers import AutoModelForTokenClassification, AutoTokenizer
         self.tok = AutoTokenizer.from_pretrained(path)
         self.model = AutoModelForTokenClassification.from_pretrained(
             path, num_labels=3, id2label=dict(enumerate(LABELS)), label2id={l: i for i, l in enumerate(LABELS)}
-        ) if not os.path.isdir(path) else AutoModelForTokenClassification.from_pretrained(path)
+        ) if path == self.cfg.get("model") else AutoModelForTokenClassification.from_pretrained(path)
         self.model.to(self.device)
+        self.mode = _read_mode(path)
+        self.person_ids = [i for i, n in self.model.config.id2label.items()
+                           if n != "O" and n.split("-", 1)[-1] in self.person]
 
     def _enc(self, texts, tags=None):
         words = [[c for c in t if not c.isspace()] or ["_"] for t in texts]
@@ -189,24 +194,56 @@ class HFTagger:
                 torch.nn.utils.clip_grad_norm_(self.model.parameters(), 1.0)
                 opt.step(), sch.step()
 
+    def _logits(self, enc):
+        lg = self.model(**{k: v.to(self.device) for k, v in enc.items()}).logits
+        if self.ps_bias:
+            lg[..., self.person_ids] += self.ps_bias
+        return lg.argmax(-1).tolist()
+
+    def _tag(self, name):
+        if name.split("-", 1)[-1] not in self.person:  # LC/OG/DT 등 다른 개체명은 무시
+            return 0
+        return 1 if name.startswith("B-") else 2 if name.startswith("I-") else 0
+
     @torch.no_grad()
     def predict(self, lines):
         self.model.eval()
+        if self.mode == "sentence":
+            return self._predict_sentence(lines)
         id2 = self.model.config.id2label
         out = []
         for i in range(0, len(lines), 32):
             b = lines[i:i + 32]
             enc, maps, _ = self._enc(b)
-            logits = self.model(**{k: v.to(self.device) for k, v in enc.items()}).logits.argmax(-1).tolist()
+            logits = self._logits(enc)
             for j, t in enumerate(b):
                 tags, prev = [0] * len(t), None
                 for pos, w in enumerate(enc.word_ids(j)):
                     if w is not None and w != prev and maps[j]:
-                        name = id2[logits[j][pos]]
-                        if name.split("-", 1)[-1] in self.person:  # LC/OG/DT 등 다른 개체명은 무시
-                            tags[maps[j][w]] = 1 if name.startswith("B-") else 2 if name.startswith("I-") else 0
+                        tags[maps[j][w]] = self._tag(id2[logits[j][pos]])
                     prev = w
                 out.append(decode_tags(t, tags))
+        return out
+
+    def _predict_sentence(self, lines):
+        """문장 통째 토크나이즈 (train_ner.py --mode sentence 로 학습한 모델)."""
+        id2, out = self.model.config.id2label, []
+        for i in range(0, len(lines), 32):
+            b = [t if t.strip() else " " for t in lines[i:i + 32]]
+            enc = self.tok(b, truncation=True, max_length=self.max_len, padding=True,
+                           return_offsets_mapping=True, return_tensors="pt")
+            offs = enc.pop("offset_mapping").tolist()
+            logits = self._logits(enc)
+            for j, t in enumerate(b):
+                tags = [0] * len(t)
+                for pos, (s0, e0) in enumerate(offs[j]):
+                    tg = self._tag(id2[logits[j][pos]]) if e0 > s0 else 0
+                    first = True
+                    for c in range(s0, e0):
+                        if not t[c].isspace():
+                            tags[c] = tg if (first or tg == 0) else 2
+                            first = False
+                out.append(decode_tags(t, tags) if lines[i + j].strip() else [])
         return out
 
     def save(self, d):
@@ -214,6 +251,23 @@ class HFTagger:
 
     def load(self, d):
         self._load(d)
+
+
+def _read_mode(path):
+    """train_ner.py 가 남긴 ksef_ner.json 의 입력 방식 (없으면 기존 글자 단위)."""
+    try:
+        if os.path.isdir(path):
+            f = os.path.join(path, "ksef_ner.json")
+        else:
+            from huggingface_hub import hf_hub_download
+            f = hf_hub_download(path, "ksef_ner.json")
+        return json.load(open(f)).get("input_mode", "char")
+    except Exception:
+        return "char"
+
+
+def _is_hub_id(s):
+    return s.count("/") == 1 and not s.startswith((".", "/", "~")) and not os.path.exists(s)
 
 
 def get_tagger(cfg, device):
@@ -226,7 +280,7 @@ def build_ner(cfg, train_docs, test_docs, work_dir, device, seed, log=print):
     d = os.path.join(work_dir, "ner")
     meta = os.path.join(d, "metrics.json")
     pre = cfg.get("pretrained_dir")
-    if pre and not os.path.isdir(pre):
+    if pre and not os.path.isdir(pre) and not _is_hub_id(pre):
         log(f"[NER] !! pretrained_dir={pre} 가 없어 이 코퍼스로 새로 학습합니다. "
             f"KLUE 모델을 쓰려면 먼저 `python train_ner.py` 를 실행하세요.")
         pre = None
@@ -245,7 +299,7 @@ def build_ner(cfg, train_docs, test_docs, work_dir, device, seed, log=print):
     pred = tagger.predict([t for t, _ in test])
     m = entity_f1([s for _, s in test], pred)
     m["n_entities"] = m["tp"] + m["fn"]
-    ext = os.path.join(pre, "ner_metrics.json") if pre else None
+    ext = os.path.join(pre, "ner_metrics.json") if pre and os.path.isdir(pre) else None
     if ext and os.path.exists(ext):  # train_ner.py 가 저장한 KLUE 검증 성능(실제 값)
         m["klue_validation"] = json.load(open(ext))
     os.makedirs(d, exist_ok=True)

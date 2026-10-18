@@ -17,8 +17,9 @@ data:
 ner:
   backend: hf             # hf | bilstm
   model: klue/roberta-base
-  pretrained_dir: finetuned_ner   # `python train_ner.py` 가 만드는 KLUE-NER 모델. 폴더가 없으면 합성 코퍼스로 새로 학습
+  pretrained_dir: finetuned_ner   # train_ner.py 결과 폴더 또는 HF 허브 id(예: LA2CA/detact_ner). 없으면 합성 코퍼스로 새로 학습
   person_labels: [PS, PER]        # 인명으로 취급할 라벨(KLUE 는 PS)
+  ps_bias: 0.0                    # 인명 로짓 가산값. 키우면 이름을 덜 놓치고(recall↑) 오탐이 늘어남(precision↓)
   epochs: 5
   lr: 5.0e-5
   batch_size: 16
