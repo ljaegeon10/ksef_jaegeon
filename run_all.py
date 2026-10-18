@@ -156,6 +156,13 @@ def run_experiments(cfg, paths, out, device, log, profile, ner_m, det, n_train, 
             "name_miss_rate": cfg["preprocess"].get("name_miss_rate", 0.0)}
     text = report.make_report(out, info)
     log("\n" + (text or "결과 없음") + f"\n\n리포트: {os.path.join(out, 'report.md')}")
+    # 논문용 표·서술 초안 (tools/paper_report.py) 도 함께 만든다
+    import subprocess
+    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools", "paper_report.py"), "--results", out]
+    if cfg["data"].get("ner_metrics"):
+        cmd += ["--ner-metrics", cfg["data"]["ner_metrics"]]
+    if text and subprocess.run(cmd, capture_output=True).returncode == 0:
+        log(f"논문용 정리: {os.path.join(out, 'paper_results.md')}")
 
 
 if __name__ == "__main__":
