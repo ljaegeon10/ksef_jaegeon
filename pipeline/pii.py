@@ -7,7 +7,7 @@ import random
 import re
 import secrets
 
-from .synth import P1, P2, SURNAMES
+from .synth import PSEUDO_SYLLABLES, SURNAMES
 
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 RRN_RE = re.compile(r"(?<!\d)\d{6}-?[1-4]\d{6}(?!\d)")
@@ -63,7 +63,8 @@ class Pseudonymizer:
     def __init__(self, secret, forbidden_names=()):
         self.secret = secret
         self.forbidden = set(forbidden_names)
-        given = [a + b for a in P1 for b in P2]
+        given = [a + b for a in PSEUDO_SYLLABLES for b in PSEUDO_SYLLABLES if a != b]
+        self.dict1 = list(PSEUDO_SYLLABLES)
         self.dict2 = given[:]
         self.dict3 = [s + g for s in SURNAMES for g in given]
         rng = random.Random(0)  # 사전 순서는 공개되어도 무방 (인덱스를 정하는 것은 HMAC 키)
@@ -78,10 +79,19 @@ class Pseudonymizer:
         k = self.key("PER", value)
         if k in self.table:
             return self.table[k]
-        d = self.dict2 if len(value) <= 2 else self.dict3
-        i = int(k[:16], 16) % len(d)
-        while d[i] in self.used or d[i] in self.forbidden:
-            i = (i + 1) % len(d)
+        # 원본과 같은 글자 수의 가명을 우선 배정 (1글자→1글자, 2글자→2글자, 3글자 이상→3글자).
+        # 그 길이의 사전이 꽉 차면 한 단계 긴 사전으로 넘어가고, 전부 차면 무한 루프 대신 즉시 에러.
+        order = [self.dict1, self.dict2, self.dict3]
+        for d in order[min(len(value), 3) - 1:]:
+            i = start = int(k[:16], 16) % len(d)
+            while d[i] in self.used or d[i] in self.forbidden:
+                i = (i + 1) % len(d)
+                if i == start:
+                    break
+            else:
+                break
+        else:
+            raise RuntimeError("가명 사전이 모자랍니다. pipeline/synth.py 의 PSEUDO_SYLLABLES 를 늘리세요.")
         self.used.add(d[i])
         self.table[k] = d[i]
         return d[i]
