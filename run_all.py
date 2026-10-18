@@ -18,7 +18,7 @@ import sys
 import torch
 import yaml
 
-from pipeline import lm, ner as nermod, preprocess, report, synth
+from pipeline import abc, lm, ner as nermod, preprocess, report, synth
 
 
 def deep_update(a, b):
@@ -56,6 +56,8 @@ def main():
     ap.add_argument("--seeds", type=int, help="시드 수 덮어쓰기")
     ap.add_argument("--device", default=None)
     ap.add_argument("--force", action="store_true", help="이 설정의 중간 산출물/결과를 지우고 처음부터")
+    ap.add_argument("--abc-dir", help="오리지널/제거/치환 폴더 경로 (data.source=abc)")
+    ap.add_argument("--ner-metrics", help="train_ner.py 의 ner_metrics.json (리포트 표시용)")
     a = ap.parse_args()
 
     cfg = yaml.safe_load(open(a.config, encoding="utf-8"))
@@ -65,6 +67,10 @@ def main():
         cfg["lm"]["models"] = [m for m in cfg["lm"]["models"] if m["id"] in keep]
     if a.seeds:
         cfg["lm"]["n_seeds"] = a.seeds
+    if a.abc_dir:
+        cfg["data"]["source"], cfg["data"]["abc_dir"] = "abc", a.abc_dir
+    if a.ner_metrics:
+        cfg["data"]["ner_metrics"] = a.ner_metrics
     device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
 
     data_fp = fp([cfg["seed"], cfg["data"], cfg["ner"], cfg["preprocess"]])
@@ -84,6 +90,17 @@ def main():
     log(f"=== profile={a.profile} device={device}\n    work={work}\n    results={out}")
     if device == "cpu" and a.profile != "smoke":
         log("!! GPU 가 없습니다. smoke 외 프로파일은 CPU 에서 매우 오래 걸립니다.")
+
+    if cfg["data"]["source"] == "abc":  # 이미 만든 오리지널/제거/치환으로 바로 실험 (tools/make_abc.py 출력)
+        paths, st = abc.build(cfg["data"]["abc_dir"], os.path.join(work, "datasets"),
+                              cfg["data"].get("lines_per_doc", 20), cfg["preprocess"].get("probe_ctx_chars", 400), log)
+        n_docs = {s: sum(1 for l in open(paths["A"], encoding="utf-8") if f'"split": "{s}"' in l) for s in ("train", "test")}
+        ner_m = {"f1": 0, "precision": 0, "recall": 0, "n_entities": 0}
+        kv = cfg["data"].get("ner_metrics")  # train_ner.py 가 만든 ner_metrics.json (있으면 리포트에 표시)
+        if kv and os.path.exists(kv):
+            ner_m["klue_validation"] = json.load(open(kv))
+        run_experiments(cfg, paths, out, device, log, a.profile, ner_m, {}, n_docs["train"], n_docs["test"])
+        return
 
     # 1) 코퍼스
     cdir = os.path.join(work, "corpus")
@@ -115,6 +132,10 @@ def main():
     det = json.load(open(stats_p))["detection"]
     del tagger
 
+    run_experiments(cfg, paths, out, device, log, a.profile, ner_m, det, len(train), len(test))
+
+
+def run_experiments(cfg, paths, out, device, log, profile, ner_m, det, n_train, n_test):
     # 4) 학습/평가
     seeds = derive_seeds(cfg["seed"], cfg["lm"]["n_seeds"])
     log(f"[실험] 모델 {[m['id'] for m in cfg['lm']['models']]} × 시드 {seeds} × 데이터셋 A/B/C")
@@ -127,10 +148,10 @@ def main():
                 log(f"[run] model={mcfg['id']} dataset={ds} seed={seed}")
                 m = lm.run_one(mcfg, ds, seed, paths, cfg["lm"], device, log)
                 json.dump(m, open(rp, "w"), indent=1)
-                log(f"  -> PPL={m['ppl']:.2f} QA-F1={m['qa_f1']:.1f} PII추출={m['pii_extraction']:.2f}% ({m['seconds']:.0f}s)")
+                log(f"  -> PPL(원본)={m['ppl_on_original']:.2f} PII추출={m['pii_extraction']:.2f}% ({m['seconds']:.0f}s)")
 
-    info = {"profile": a.profile, "device": device, "method": cfg["lm"]["method"], "n_seeds": len(seeds),
-            "n_train": len(train), "n_test": len(test), "data_source": cfg["data"]["source"],
+    info = {"profile": profile, "device": device, "method": cfg["lm"]["method"], "n_seeds": len(seeds),
+            "n_train": n_train, "n_test": n_test, "data_source": cfg["data"]["source"],
             "ner": ner_m, "ner_backend": cfg["ner"]["backend"], "detection": det,
             "name_miss_rate": cfg["preprocess"].get("name_miss_rate", 0.0)}
     text = report.make_report(out, info)

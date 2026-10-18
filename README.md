@@ -59,6 +59,17 @@ QA 과제 설계: 한 대화에서 모든 참가자가 같은 속성(취미·음
   B/C 문서에는 원본 이름이 한 건도 남지 않았다.
 - 위 두 번은 배관/측정 방식 검증일 뿐 논문 결과가 아니다. 논문에 쓸 수치는 본인 환경의 `report.md` 에서 나온다.
 
+## 카카오톡 데이터로 실험 (PC 에서)
+
+```bash
+# 1) 새 NER 로 오리지널 → 제거 / 치환 다시 만들기
+python tools/make_abc.py --src <기존 ksef 폴더> --ner ./ner_large_sentence --out <ksef_v2> --compare-with <기존 ksef 폴더>
+# 2) 3개 모델 × 3시드 × A/B/C 학습·평가
+python run_all.py --profile kakao --abc-dir <ksef_v2> --ner-metrics ./ner_large_sentence/ner_metrics.json
+```
+메시지 20줄을 문서 하나로 묶어 학습한다. 카카오톡 데이터에는 QA 정답이 없으므로 지표는 PPL(원본 테스트)과 PII 추출률이다.
+추출 공격 지점은 제거 데이터의 태그 위치(= 탐지된 개인정보)라서, 탐지가 놓친 이름은 측정에서도 빠진다.
+
 ## 데이터
 
 - 기본값(`data.source: synthetic`): 코드가 한국어 단톡방 코퍼스를 생성한다 (`pipeline/synth.py`). 실제 카카오톡 데이터는 저장소에 없다.
