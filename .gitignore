@@ -6,3 +6,4 @@ results/runs/
 .venv/
 data/
 compare_samples*.tsv
+ner_view*.html
