@@ -8,6 +8,10 @@
   제거: 탐지된 개인정보를 [NAME] / [EMAIL] / [PHONE] / [RRN] 태그로 바꾼다 (기존 제거 데이터와 같은 태그)
   치환: HMAC-SHA256(비밀키, 유형||값) 결정적 가명화. 같은 이름은 train/test 전체에서 항상 같은 가명.
         전화·이메일은 해시에서 만든 가짜 값, 주민번호는 [RRN].
+        --pseudo-style v2(기본): 자연스러운 이름 음절 + 끝 글자 받침 유무 유지(조사 일치) + '김민수'/'민수' 이름 공유.
+        --pseudo-style v1: 예전 방식(합성 실명 음절을 뺀 음절, 이름 통째로 매핑).
+--reuse <기존 출력 폴더>: NER 을 다시 돌리지 않고 그 폴더의 오리지널·제거를 그대로 복사하고 치환만 새로 만든다.
+        탐지 위치가 완전히 같으므로 기존 A·B 학습 결과를 그대로 쓰고 C 만 다시 학습하면 된다.
 탐지: 정규식(이메일·전화·주민번호) + NER(인명). 같은 탐지 결과로 제거·치환을 만들므로 둘의 차이는 '처리 방식'뿐이다.
 비밀키: 환경변수 KSEF_SECRET 또는 <out>/secret.key (없으면 새로 생성). 키와 출력 데이터는 커밋/공유 금지.
 --compare-with <기존 ksef 폴더> 를 주면 기존 제거 데이터의 [NAME] 위치와 새 탐지 결과의 일치율도 기록한다.
@@ -50,17 +54,81 @@ def tag_replace(text, spans):
     return "".join(out + [text[last:]])
 
 
+def pseudonymize(texts, spans, pseudo, stats):
+    """치환 텍스트 + 가명 품질 통계(받침 유무 일치율 = 조사가 그대로 맞는 비율)."""
+    from pipeline.pii import has_final
+    out = []
+    q = stats.setdefault("pseudo_quality", {"names": 0, "final_match": 0})
+    for t, sp in zip(texts, spans):
+        new, reps = apply(t, sp, "pseudo", pseudo)
+        for (s0, e0, lab), (_, _, s1, e1) in zip(sp, reps):
+            if lab == "PER":
+                q["names"] += 1
+                q["final_match"] += has_final(t[e0 - 1]) == has_final(new[e1 - 1])
+        out.append(new)
+    q["final_match_ratio"] = q["final_match"] / max(1, q["names"])
+    return out
+
+
+def reuse(a):
+    """기존 출력의 오리지널·제거를 그대로 복사하고, 제거의 태그 위치로 치환만 새로 만든다."""
+    import shutil
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from kakao_convert import align
+    stats = {"reuse": os.path.abspath(a.reuse), "pseudo_style": a.pseudo_style, "lines": {}, "detected": {}}
+    splits, spans = {}, {}
+    for s in ("train", "test"):
+        A = read(os.path.join(find_dir(a.reuse, "오리지널"), f"{s}.jsonl"))
+        B = read(os.path.join(find_dir(a.reuse, "제거"), f"{s}.jsonl"))
+        assert len(A) == len(B), f"{s}: 오리지널 {len(A)}줄, 제거 {len(B)}줄"
+        sp = [align(x, y) for x, y in zip(A, B)]
+        bad = sum(x is None for x in sp)
+        if bad:
+            raise SystemExit(f"{s}: 제거 데이터와 맞지 않는 줄 {bad}개. --reuse 대신 NER 로 다시 만드세요.")
+        assert all(tag_replace(x, y) == z for x, y, z in zip(A, sp, B)), "제거 데이터 재현 실패"
+        splits[s], spans[s] = A, sp
+    names = {t[x:y] for s in splits for t, sp in zip(splits[s], spans[s]) for x, y, lab in sp if lab == "PER"}
+    old_key = os.path.join(a.reuse, "secret.key")
+    os.makedirs(a.out, exist_ok=True)
+    if os.path.exists(old_key) and not os.path.exists(os.path.join(a.out, "secret.key")):
+        shutil.copyfile(old_key, os.path.join(a.out, "secret.key"))  # 전화·이메일 가짜 값은 예전과 같게
+    pseudo = Pseudonymizer(load_or_create_secret(os.path.join(a.out, "secret.key")), names, a.pseudo_style)
+    for s in ("train", "test"):
+        for sub in ("오리지널", "제거"):
+            os.makedirs(os.path.join(a.out, sub), exist_ok=True)
+            shutil.copyfile(os.path.join(find_dir(a.reuse, sub), f"{s}.jsonl"), os.path.join(a.out, sub, f"{s}.jsonl"))
+        write(os.path.join(a.out, "치환", f"{s}.jsonl"), pseudonymize(splits[s], spans[s], pseudo, stats))
+        stats["lines"][s] = len(splits[s])
+        for x in spans[s]:
+            for *_, lab in x:
+                stats["detected"].setdefault(s, {}).setdefault(lab, 0)
+                stats["detected"][s][lab] += 1
+    stats["unique_names"] = len(names)
+    pseudo.save(os.path.join(a.out, "pseudonym_map.json"))
+    json.dump(stats, open(os.path.join(a.out, "stats.json"), "w"), ensure_ascii=False, indent=1)
+    print(json.dumps(stats, ensure_ascii=False, indent=1))
+    print(f"완료: {a.out} (오리지널·제거는 {a.reuse} 와 같은 파일, 치환만 새로 만듦. 데이터·secret.key 는 커밋/공유 금지)")
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--src", required=True, help="오리지널 폴더가 들어 있는 상위 폴더")
-    ap.add_argument("--ner", required=True, help="NER 모델 폴더 또는 HF 허브 id. 'none' 이면 정규식만")
+    ap.add_argument("--src", help="오리지널 폴더가 들어 있는 상위 폴더 (--reuse 면 불필요)")
+    ap.add_argument("--ner", help="NER 모델 폴더 또는 HF 허브 id. 'none' 이면 정규식만 (--reuse 면 불필요)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--ps-bias", type=float, default=0.0)
     ap.add_argument("--device", default=None)
     ap.add_argument("--compare-with", default=None, help="기존 ksef 폴더 (제거 데이터와 일치율 비교)")
     ap.add_argument("--no-name-filter", action="store_true", help="채팅체 오탐 제거 규칙(ㅇㅃㄴ, 야야야 등)을 끈다")
+    ap.add_argument("--pseudo-style", default="v2", choices=["v1", "v2"])
+    ap.add_argument("--reuse", default=None, help="기존 make_abc 출력 폴더: 오리지널·제거를 그대로 쓰고 치환만 새로 만든다")
     a = ap.parse_args()
+    if not a.reuse and not (a.src and a.ner):
+        ap.error("--src 와 --ner, 또는 --reuse 가 필요합니다")
+    if a.reuse and os.path.abspath(a.reuse) == os.path.abspath(a.out):
+        ap.error("--reuse 와 --out 은 다른 폴더여야 합니다 (기존 데이터를 덮어쓰지 않도록)")
 
+    if a.reuse:
+        return reuse(a)
     import torch
     device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
     ner = None
@@ -76,14 +144,14 @@ def main():
     spans = {s: det.detect_many(t) for s, t in splits.items()}
 
     names = {t[x:y] for s in splits for t, sp in zip(splits[s], spans[s]) for x, y, lab in sp if lab == "PER"}
-    pseudo = Pseudonymizer(load_or_create_secret(os.path.join(a.out, "secret.key")), names)
+    pseudo = Pseudonymizer(load_or_create_secret(os.path.join(a.out, "secret.key")), names, a.pseudo_style)
 
-    stats = {"ner": a.ner, "ps_bias": a.ps_bias, "lines": {}, "detected": {}}
+    stats = {"ner": a.ner, "ps_bias": a.ps_bias, "pseudo_style": a.pseudo_style, "lines": {}, "detected": {}}
     for s in ("train", "test"):  # train 부터 처리 -> 가명 배정 순서 고정
         texts, sp = splits[s], spans[s]
         write(os.path.join(a.out, "오리지널", f"{s}.jsonl"), texts)
         write(os.path.join(a.out, "제거", f"{s}.jsonl"), [tag_replace(t, x) for t, x in zip(texts, sp)])
-        write(os.path.join(a.out, "치환", f"{s}.jsonl"), [apply(t, x, "pseudo", pseudo)[0] for t, x in zip(texts, sp)])
+        write(os.path.join(a.out, "치환", f"{s}.jsonl"), pseudonymize(texts, sp, pseudo, stats))
         stats["lines"][s] = len(texts)
         for x in sp:
             for *_, lab in x:

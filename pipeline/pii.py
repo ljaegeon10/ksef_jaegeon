@@ -8,7 +8,18 @@ import re
 import secrets
 
 from .name_filter import is_not_name
-from .synth import PSEUDO_SYLLABLES, SURNAMES
+from .synth import _NAME_SYLLABLES, PSEUDO_SYLLABLES, R1, R2, SURNAMES
+
+# v2(실제 데이터용) 가명 음절: 실제 한국 이름에 흔한 음절을 모두 쓴다. 실명과의 우연한 일치는 forbidden 으로 막는다.
+NATURAL_SYLLABLES = list(dict.fromkeys(R1 + R2 + list(_NAME_SYLLABLES)))
+# 실명에서 성을 떼어 낼 때 쓰는 흔한 한 글자 성
+KOREAN_SURNAMES = set(SURNAMES) | set("전고문양손배백허유남심노하곽성차주우구민진나지엄채원천방공현함변염여추도소석선설마길연위표명기반왕금옥육인맹제모탁국어은편용예봉경")
+
+
+def has_final(ch):
+    """한글 음절에 받침이 있는지. 받침 유무가 같아야 '민수야/재건아', '민수가/재건이가' 같은 조사가 그대로 맞는다."""
+    o = ord(ch) - 0xAC00
+    return 0 <= o < 11172 and o % 28 != 0
 
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 RRN_RE = re.compile(r"(?<!\d)\d{6}-?[1-4]\d{6}(?!\d)")
@@ -67,41 +78,85 @@ class Pseudonymizer:
     인명은 '가상 인명 사전'(Hash -> Value) 에 먼저 배정된 순서대로 충돌 없이 할당한다.
     """
 
-    def __init__(self, secret, forbidden_names=()):
+    def __init__(self, secret, forbidden_names=(), style="v1"):
+        """style
+          v1: 합성 실험용. 합성 실명 음절(R1, R2)을 뺀 음절로 가명을 만들고, 이름 전체를 통째로 매핑.
+          v2: 실제 데이터용. ① 흔한 이름 음절로 자연스러운 가명 ② 끝 글자 받침 유무를 원본과 맞춰 조사(아/야, 이/가)
+              유지 ③ '김민수'는 성+이름으로 나눠 매핑해 '민수'와 같은 이름 가명을 공유(같은 사람의 호칭 일관성).
+        """
         self.secret = secret
+        self.style = style
         self.forbidden = set(forbidden_names)
-        given = [a + b for a in PSEUDO_SYLLABLES for b in PSEUDO_SYLLABLES if a != b]
-        self.dict1 = list(PSEUDO_SYLLABLES)
-        self.dict2 = given[:]
-        self.dict3 = [s + g for s in SURNAMES for g in given]
-        rng = random.Random(0)  # 사전 순서는 공개되어도 무방 (인덱스를 정하는 것은 HMAC 키)
-        rng.shuffle(self.dict2), rng.shuffle(self.dict3)
         self.used = set()
         self.table = {}  # hash -> pseudonym (원본 값은 저장하지 않는다)
+        rng = random.Random(0)  # 사전 순서는 공개되어도 무방 (인덱스를 정하는 것은 HMAC 키)
+        if style == "v1":
+            given = [a + b for a in PSEUDO_SYLLABLES for b in PSEUDO_SYLLABLES if a != b]
+            self.dict1 = list(PSEUDO_SYLLABLES)
+            self.dict2 = given[:]
+            self.dict3 = [s + g for s in SURNAMES for g in given]
+            rng.shuffle(self.dict2), rng.shuffle(self.dict3)
+            return
+        # v2: 실명의 이름 부분(성 제외)도 가명으로 쓰지 않는다
+        self.forbidden |= {n[1:] for n in forbidden_names if len(n) == 3 and n[0] in KOREAN_SURNAMES}
+        syl = NATURAL_SYLLABLES
+        pools = {1: list(syl), 2: [a + b for a in syl for b in syl if a != b]}
+        pools[3] = [s + g for s in SURNAMES for g in pools[2][:4000]]
+        self.pools = {}
+        for n, words in pools.items():
+            rng.shuffle(words)
+            for fin in (False, True):
+                self.pools[(n, fin)] = [w for w in words if has_final(w[-1]) == fin]
 
     def key(self, etype, value):
         return hmac.new(self.secret, f"{etype}||{value}".encode(), hashlib.sha256).hexdigest()
 
-    def _name(self, value):
-        k = self.key("PER", value)
-        if k in self.table:
-            return self.table[k]
-        # 원본과 같은 글자 수의 가명을 우선 배정 (1글자→1글자, 2글자→2글자, 3글자 이상→3글자).
-        # 그 길이의 사전이 꽉 차면 한 단계 긴 사전으로 넘어가고, 전부 차면 무한 루프 대신 즉시 에러.
-        order = [self.dict1, self.dict2, self.dict3]
-        for d in order[min(len(value), 3) - 1:]:
+    def _pick(self, k, dicts):
+        for d in dicts:
             i = start = int(k[:16], 16) % len(d)
             while d[i] in self.used or d[i] in self.forbidden:
                 i = (i + 1) % len(d)
                 if i == start:
                     break
             else:
-                break
+                self.used.add(d[i])
+                return d[i]
+        raise RuntimeError("가명 사전이 모자랍니다. pipeline/synth.py 의 PSEUDO_SYLLABLES 를 늘리세요.")
+
+    def _name(self, value):
+        k = self.key("PER", value)
+        if k in self.table:
+            return self.table[k]
+        if self.style == "v1":
+            # 원본과 같은 글자 수의 가명을 우선 배정 (1글자→1글자, 2글자→2글자, 3글자 이상→3글자).
+            # 그 길이의 사전이 꽉 차면 한 단계 긴 사전으로 넘어가고, 전부 차면 무한 루프 대신 즉시 에러.
+            out = self._pick(k, [self.dict1, self.dict2, self.dict3][min(len(value), 3) - 1:])
+        elif len(value) == 3 and value[0] in KOREAN_SURNAMES:
+            given = self._given(value[1:])
+            ks = self.key("SUR", value[0])
+            for j in range(len(SURNAMES)):  # 성은 해시로 고르고, 다른 사람과 전체 가명이 겹치면 다음 성
+                out = SURNAMES[(int(ks[:8], 16) + j) % len(SURNAMES)] + given
+                if out not in self.used and out not in self.forbidden:
+                    break
+            else:
+                out = self._pick(k, [self.pools[(3, has_final(value[-1]))]])
+            self.used.add(out)
         else:
-            raise RuntimeError("가명 사전이 모자랍니다. pipeline/synth.py 의 PSEUDO_SYLLABLES 를 늘리세요.")
-        self.used.add(d[i])
-        self.table[k] = d[i]
-        return d[i]
+            out = self._given(value)
+        self.table[k] = out
+        return out
+
+    def _given(self, value):
+        """성을 뺀 이름(또는 성 없이 부르는 이름) -> 같은 길이·같은 받침 유무의 가명. '민수'와 '김민수'의 '민수'는 같은 가명."""
+        k = self.key("PERG", value)
+        if k in self.table:
+            return self.table[k]
+        n = min(max(len(value), 1), 3)
+        fin = has_final(value[-1])
+        order = [(m, fin) for m in range(n, 4)] + [(m, not fin) for m in range(n, 4)]
+        out = self._pick(k, [self.pools[o] for o in order])
+        self.table[k] = out
+        return out
 
     def _digits(self, k, n):
         return str(int(k[16:32], 16) % (10 ** n)).zfill(n)

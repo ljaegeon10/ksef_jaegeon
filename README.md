@@ -67,6 +67,10 @@ python tools/make_abc.py --src <기존 ksef 폴더> --ner LA2CA/detact_ner_large
 # 2) 3개 모델 × 3시드 × A/B/C 학습·평가
 python run_all.py --profile kakao --abc-dir <ksef_v2> --ner-metrics ./ner_large_sentence/ner_metrics.json
 ```
+치환은 기본이 `--pseudo-style v2` 다: 흔한 이름 음절로 만든 가명, 끝 글자 받침 유무를 원본과 맞춰 조사(아/야, 이/가)가
+그대로 맞게, '김민수'와 '민수'는 같은 이름 가명을 공유. 예전 방식은 `--pseudo-style v1`.
+이미 만든 폴더에서 치환만 바꾸려면 `--reuse <ksef_v2> --out <ksef_v3>` (NER 없이 오리지널·제거를 그대로 복사, 탐지 위치 동일).
+
 끝나면 `report.md` 와 함께 논문 형식의 `paper_results.md`(표 1~4, 통계 검정, 결과 서술 초안)가 자동으로 생긴다.
 결과만 다시 정리하려면 `python tools/paper_report.py --results results/<폴더> --ner-metrics <ner_metrics.json>`.
 메시지 20줄을 문서 하나로 묶어 학습한다. 카카오톡 데이터에는 QA 정답이 없으므로 지표는 PPL(원본 테스트)과 PII 추출률이다.
