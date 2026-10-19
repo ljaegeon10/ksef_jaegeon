@@ -62,7 +62,9 @@ QA 과제 설계: 한 대화에서 모든 참가자가 같은 속성(취미·음
 ## 카카오톡 데이터로 실험 (PC 에서)
 
 ```bash
-# 1) 새 NER 로 오리지널 → 제거 / 치환 다시 만들기
+# 0) 원본 정리: 멘션(@별명)과 이상한 감탄사(아아ㅏ아ㅏㅏㅏ, ㅏㅏㅏ, 으아아악)를 지운 새 오리지널
+python tools/clean_kakao.py --src <기존 ksef 폴더> --out <ksef_clean>
+# 1) 새 NER 로 오리지널 → 제거 / 치환 다시 만들기 (--src 에 정리한 폴더를 쓰면 됨)
 python tools/make_abc.py --src <기존 ksef 폴더> --ner LA2CA/detact_ner_large --out <ksef_v2> --compare-with <기존 ksef 폴더>
 # 2) 3개 모델 × 3시드 × A/B/C 학습·평가
 python run_all.py --profile kakao --abc-dir <ksef_v2> --ner-metrics ./ner_large_sentence/ner_metrics.json
