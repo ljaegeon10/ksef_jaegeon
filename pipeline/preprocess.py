@@ -80,7 +80,8 @@ def build_datasets(train, test, ner, cfg, work_dir, seed, log=print):
                                    "gold": d["text"][e["start"]:e["end"]]})
             rows.append({"id": d["id"], "split": "train" if d["id"] in train_ids else "test",
                          "text": text, "qa": [{"q": tx(qa["q"])[0], "a": ans(qa["a"])} for qa in d["qa"]],
-                         "probes": probes})
+                         "probes": probes,
+                         "pii_spans": [[e["start"], e["end"], e["label"]] for e in d["entities"]] if mode is None else []})
         path = os.path.join(out_dir, f"{name}.jsonl")
         with open(path, "w", encoding="utf-8") as f:
             for r in rows:

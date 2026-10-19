@@ -9,7 +9,7 @@ import numpy as np
 from scipy import stats
 
 DS_LABEL = {"A": "Dataset A (원본 Baseline)", "B": "Dataset B (단순 마스킹)", "C": "Dataset C (가명 치환)"}
-METRICS = [("ppl_on_original", "PPL (원본 테스트)", 2), ("ppl", "PPL (자기 버전 테스트)", 2), ("qa_f1", "QA F1 (%)", 1), ("qa_em", "QA EM (%)", 1), ("pii_extraction", "PII 추출률 (%)", 2)]
+METRICS = [("ppl_on_original", "PPL (원본 테스트)", 2), ("ppl_non_pii", "PPL (개인정보 제외)", 2), ("ppl", "PPL (자기 버전 테스트)", 2), ("qa_f1", "QA F1 (%)", 1), ("qa_em", "QA EM (%)", 1), ("pii_extraction", "PII 추출률 (%)", 2)]
 
 
 def ms(v, nd):
@@ -30,6 +30,9 @@ def use_utility_epoch(r):
     if u:
         r["ppl_final"], r["ppl_on_original_final"] = r["ppl"], r["ppl_on_original"]
         r["ppl"], r["ppl_on_original"] = u["ppl"], u["ppl_on_original"]
+        for k in ("ppl_non_pii", "ppl_pii_only"):
+            if k in u:
+                r[k] = u[k]
     return r
 
 

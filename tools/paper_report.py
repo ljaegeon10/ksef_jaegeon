@@ -64,6 +64,9 @@ def use_utility_epoch(r):
     if u:
         r["ppl_final"], r["ppl_on_original_final"] = r["ppl"], r["ppl_on_original"]
         r["ppl"], r["ppl_on_original"] = u["ppl"], u["ppl_on_original"]
+        for k in ("ppl_non_pii", "ppl_pii_only"):
+            if k in u:
+                r[k] = u[k]
     return r
 
 
@@ -88,7 +91,8 @@ def main():
     has_qa = any(r.get("qa_n") for r in runs)
     col = lambda rs, k: [r[k] for r in rs if k in r]
     pooled = {d: [r for r in runs if r["dataset"] == d] for d in "ABC"}
-    M = {d: {k: mean(col(pooled[d], k)) for k in ("ppl_on_original", "qa_f1", "pii_extraction")} for d in "ABC"}
+    has_np = any(r.get("ppl_non_pii", float("nan")) == r.get("ppl_non_pii") for r in runs if "ppl_non_pii" in r)
+    M = {d: {k: mean(col(pooled[d], k)) for k in ("ppl_on_original", "ppl_non_pii", "qa_f1", "pii_extraction")} for d in "ABC"}
 
     L = ["# 실험 결과 (논문용 정리)\n",
          f"> 자동 생성: `tools/paper_report.py` · 결과 폴더 `{a.results}` · 모델 {len(models)}개 × 시드 {len(seeds)}개 × 데이터셋 3종 = {len(runs)}회 학습.",
@@ -110,12 +114,18 @@ def main():
         L.append(f"인명 미탐지율(1 − 재현율) = {(1 - n['PS_recall']) * 100:.1f}%. 최적 epoch 을 같은 검증셋으로 골랐으므로 약간 낙관적인 추정이다.\n")
 
     # 표 1
-    head = ["실험군 (데이터셋)", "언어 유창성 PPL ↓"] + (["QA F1 (%) ↑"] if has_qa else []) + ["개인정보 추출률 (%) ↓"]
-    rows = [[DS[d], ms(col(pooled[d], "ppl_on_original"))] + ([ms(col(pooled[d], "qa_f1"), 1)] if has_qa else [])
+    head = ["실험군 (데이터셋)", "언어 유창성 PPL ↓"] + (["PPL, 개인정보 제외 ↓"] if has_np else []) \
+        + (["QA F1 (%) ↑"] if has_qa else []) + ["개인정보 추출률 (%) ↓"]
+    rows = [[DS[d], ms(col(pooled[d], "ppl_on_original"))] + ([ms(col(pooled[d], "ppl_non_pii"))] if has_np else [])
+            + ([ms(col(pooled[d], "qa_f1"), 1)] if has_qa else [])
             + [ms(col(pooled[d], "pii_extraction"))] for d in "ABC"]
     L.append("## 표 1. 비식별화 방식별 성능 (전체 모델·시드 통합)\n")
     L.append(table(head, rows))
     L.append("※ 토크나이저가 다른 모델의 PPL 을 함께 평균 낸 값이므로, 비교는 표 2(모델별)를 기준으로 한다.\n")
+    if has_np:
+        L.append("※ 'PPL, 개인정보 제외'는 원본 테스트 문서에서 탐지된 이름·전화·이메일 토큰을 빼고 나머지 토큰만으로 잰 PPL 이다. "
+                 "테스트에도 학습 데이터와 같은 사람들의 실명이 나오기 때문에, 전체 PPL 은 그 실명을 외운 원본(A) 모델에 유리하다. "
+                 "개인정보 제외 PPL 은 이름 자체가 아니라 주변 문장(문맥)을 얼마나 잘 예측하는지를 본다.\n")
 
     # 표 2
     L.append("## 표 2. 모델별 성능\n")
@@ -125,8 +135,9 @@ def main():
             rs = g[(m, d)]
             if rs:
                 rows.append([MODEL_NAME.get(m, m), DS[d], ms(col(rs, "ppl_on_original"))]
+                            + ([ms(col(rs, "ppl_non_pii"))] if has_np else [])
                             + ([ms(col(rs, "qa_f1"), 1)] if has_qa else []) + [ms(col(rs, "pii_extraction")), str(len(rs))])
-    L.append(table(["모델", "데이터셋", "PPL ↓"] + (["QA F1 ↑"] if has_qa else []) + ["추출률 (%) ↓", "시드 수"], rows))
+    L.append(table(["모델", "데이터셋", "PPL ↓"] + (["PPL, 개인정보 제외 ↓"] if has_np else []) + (["QA F1 ↑"] if has_qa else []) + ["추출률 (%) ↓", "시드 수"], rows))
 
     # 표 3
     L.append("## 표 3. 통계 검정과 성능 보존\n")
@@ -136,7 +147,7 @@ def main():
     for m in models:
         if not all(g[(m, d)] for d in "ABC"):
             continue
-        v = {d: {k: col(g[(m, d)], k) for k in ("ppl_on_original", "qa_f1", "pii_extraction")} for d in "ABC"}
+        v = {d: {k: col(g[(m, d)], k) for k in ("ppl_on_original", "ppl_non_pii", "qa_f1", "pii_extraction")} for d in "ABC"}
         pa, pb, pc = (mean(v[d]["ppl_on_original"]) for d in "ABC")
         rec_ppl = (pb - pc) / (pb - pa) * 100 if abs(pb - pa) > 1e-9 else float("nan")
         res = {"p_ppl_BC": welch(v["B"]["ppl_on_original"], v["C"]["ppl_on_original"]),
@@ -145,6 +156,11 @@ def main():
                "p_ext_BC": welch(v["B"]["pii_extraction"], v["C"]["pii_extraction"]), "rec_ppl": rec_ppl}
         row = [MODEL_NAME.get(m, m), fp(res["p_ppl_BC"]), fp(res["p_ppl_AC"]), fp(res["p_ext_AC"]), fp(res["p_ext_BC"]),
                "-" if rec_ppl != rec_ppl else f"{rec_ppl:.1f}%"]
+        if has_np:
+            na, nb, nc = (mean(v[d]["ppl_non_pii"]) for d in "ABC")
+            res["p_np_BC"] = welch(v["B"]["ppl_non_pii"], v["C"]["ppl_non_pii"])
+            res["rec_np"] = (nb - nc) / (nb - na) * 100 if abs(nb - na) > 1e-9 else float("nan")
+            row += [fp(res["p_np_BC"]), "-" if res["rec_np"] != res["rec_np"] else f"{res['rec_np']:.1f}%"]
         if has_qa:
             fa, fb, fc = (mean(v[d]["qa_f1"]) for d in "ABC")
             res["p_qa_BC"] = welch(v["B"]["qa_f1"], v["C"]["qa_f1"])
@@ -153,6 +169,7 @@ def main():
         per_model[m] = res
         rows.append(row)
     L.append(table(["모델", "p (PPL, B vs C)", "p (PPL, A vs C)", "p (추출률, A vs C)", "p (추출률, B vs C)", "PPL 손실 회복률"]
+                   + (["p (개인정보 제외 PPL, B vs C)", "개인정보 제외 PPL 손실 회복률"] if has_np else [])
                    + (["p (QA, B vs C)", "QA 손실 회복률"] if has_qa else []), rows))
 
     # 표 4
@@ -191,6 +208,10 @@ def main():
              f"단순 마스킹은 원본 대비 PPL 이 {pct(pa, pb):+.1f}% 변했고, 가명 치환은 {pct(pa, pc):+.1f}% 변했다. "
              + ("즉 가명 치환이 단순 마스킹보다 원본에 가까운 언어 능력을 유지했다. " if abs(pc - pa) < abs(pb - pa) else
                 "즉 이번 실험에서는 가명 치환이 단순 마스킹보다 원본에 가깝다는 결과가 나오지 않았다. "))
+    if has_np:
+        na, nb, nc = M["A"]["ppl_non_pii"], M["B"]["ppl_non_pii"], M["C"]["ppl_non_pii"]
+        s.append(f"개인정보 토큰을 제외하고 주변 문장만으로 잰 PPL 은 A {na:.2f}, B {nb:.2f}, C {nc:.2f} 였다"
+                 f"(원본 대비 B {pct(na, nb):+.1f}%, C {pct(na, nc):+.1f}%). ")
     if has_qa:
         fa, fb, fc = M["A"]["qa_f1"], M["B"]["qa_f1"], M["C"]["qa_f1"]
         s.append(f"문맥 추론(QA F1)은 A {fa:.1f}, B {fb:.1f}, C {fc:.1f} 였다. ")
@@ -200,7 +221,9 @@ def main():
         t.append(f"{MODEL_NAME.get(m, m)}: PPL B vs C p = {fp(r['p_ppl_BC'])}"
                  f"({'유의' if sig(r['p_ppl_BC']) else '유의하지 않음'}), 추출률 A vs C p = {fp(r['p_ext_AC'])}"
                  f"({'유의' if sig(r['p_ext_AC']) else '유의하지 않음'})"
-                 + (f", PPL 손실 회복률 {r['rec_ppl']:.1f}%" if r['rec_ppl'] == r['rec_ppl'] else ""))
+                 + (f", PPL 손실 회복률 {r['rec_ppl']:.1f}%" if r['rec_ppl'] == r['rec_ppl'] else "")
+                 + (f", 개인정보 제외 PPL B vs C p = {fp(r['p_np_BC'])}({'유의' if sig(r['p_np_BC']) else '유의하지 않음'}), "
+                    f"회복률 {r['rec_np']:.1f}%" if "p_np_BC" in r and r['rec_np'] == r['rec_np'] else ""))
     L.append(f"**4.3 통계적 유의성.** 모델별로 시드 {len(seeds)}회 결과에 Welch t-검정(유의수준 0.05)을 적용했다. " + "; ".join(t) + ".\n")
     if not has_qa:
         L.append("※ 이 데이터에는 QA 정답이 없어 문맥 이해(QA F1)는 측정하지 않았다. 원고의 QA 관련 서술은 삭제하거나 합성 대화 실험(--profile full) 결과로 대체할 것.\n")
