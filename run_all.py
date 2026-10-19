@@ -60,6 +60,8 @@ def main():
     ap.add_argument("--datasets", default="ABC", help="학습할 데이터셋 (예: A = 원본만, 학습량 정하기용 예비 실험)")
     ap.add_argument("--epochs", type=int, help="lm.epochs 덮어쓰기")
     ap.add_argument("--lr", type=float, help="lm.lr 덮어쓰기")
+    ap.add_argument("--micro-batch", type=int,
+                    help="GPU 에 한 번에 올리는 문서 수 (유효 배치 크기는 그대로라 결과 폴더도 그대로). 메모리 부족·느려짐 시 2 또는 1")
     ap.add_argument("--ner-metrics", help="train_ner.py 의 ner_metrics.json (리포트 표시용)")
     a = ap.parse_args()
 
@@ -85,6 +87,8 @@ def main():
     lm_cfg = {k: v for k, v in cfg["lm"].items() if k not in ("models", "n_seeds")}
     work = os.path.join(cfg["work_root"], f"{a.profile}_{data_fp}")
     out = os.path.join(cfg["results_root"], f"{a.profile}_{fp([data_fp, lm_cfg])}")
+    if a.micro_batch:  # 기울기 누적이라 학습 결과는 같다: 결과 폴더(지문)에 넣지 않는다
+        cfg["lm"]["micro_batch_size"] = a.micro_batch
     if a.force:
         shutil.rmtree(work, ignore_errors=True), shutil.rmtree(out, ignore_errors=True)
     os.makedirs(os.path.join(out, "runs"), exist_ok=True)
