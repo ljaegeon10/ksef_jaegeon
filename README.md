@@ -93,6 +93,8 @@ python run_all.py --profile kakao --abc-dir <ksef_v2> --ner-metrics ./ner_large_
 
 1. **`python train_ner.py`** 로 KLUE-NER 파인튜닝 → `./finetuned_ner`. 결과는 `ner_metrics.json` 에 글자 단위 기준으로 저장된다
    (전체 F1, 인명 PS 의 P/R/F1, PS bias 를 0~3 으로 바꿨을 때의 P/R 변화). 주요 옵션:
+   - `--chat-aug 6000` : 채팅체 합성 문장(가상 이름의 호격·조사 꼴 + ㅋㅋ·ㅇㅃㄴ 같은 비이름 표현)을 학습에 섞어 카카오톡 말투에 적응.
+     같은 생성기·다른 시드로 만든 채팅체 평가셋의 PS P/R/F1 도 `ner_metrics.json` 의 `chat_synthetic` 에 기록 (`pipeline/chat_ner.py`)
    - `--model klue/roberta-large` : 큰 모델
    - `--mode sentence` : 문장을 통째로 토크나이즈 (기본 `char` 는 글자 하나씩)
    - `--epochs 10 --lr 3e-5 --batch 8 --grad-accum 2` : 최적 체크포인트는 PS F1 기준, early stopping 2
