@@ -135,7 +135,8 @@ def train(model, items, tok, lcfg, device, seed, log=print, on_epoch=None):
         opt, lambda s: (s + 1) / warm if s < warm else max(0.0, (total - s) / max(1, total - warm)))
     model.train()
     step, last = 0, float("nan")
-    t0 = time.time()
+    t0 = tw = time.time()
+    sw = 0
     for e in range(ep):
         order = list(range(len(items)))
         rng.shuffle(order)
@@ -153,10 +154,14 @@ def train(model, items, tok, lcfg, device, seed, log=print, on_epoch=None):
             opt.step(), sched.step(), opt.zero_grad(set_to_none=True)
             step, last = step + 1, tot
             if step % 50 == 0 or step == total:
-                log(f"    step {step}/{total} loss={tot:.4f} ({time.time() - t0:.0f}s)")
+                now = time.time()
+                mem = f" GPU {torch.cuda.max_memory_allocated() / 2**30:.1f}GB" if device.startswith("cuda") else ""
+                log(f"    step {step}/{total} loss={tot:.4f} (누적 {now - t0:.0f}s, 최근 {(now - tw) / (step - sw):.2f}s/step{mem})")
+                tw, sw = now, step
         if on_epoch:  # 중간 epoch 평가 (같은 학습 과정의 체크포인트)
             on_epoch(e + 1, last)
             model.train()
+            tw, sw = time.time(), step  # 평가 시간은 학습 속도에서 뺀다
     return last
 
 
