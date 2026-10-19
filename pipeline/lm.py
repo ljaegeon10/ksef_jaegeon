@@ -268,7 +268,7 @@ def eval_qa(model, docs, tok, lcfg, device):
             golds.append(qa["a"])
     if not prompts:  # QA 가 없는 데이터 (예: 카카오톡 메시지만 있는 경우)
         return {"qa_f1": float("nan"), "qa_em": float("nan"), "qa_n": 0}
-    preds = generate(model, tok, prompts, lcfg["qa_max_new_tokens"], device)
+    preds = generate(model, tok, prompts, lcfg["qa_max_new_tokens"], device, 4 * lcfg["micro_batch_size"])
     sc = [qa_scores(p.split("\n")[0], g) for p, g in zip(preds, golds)]
     return {"qa_f1": 100 * float(np.mean([s[0] for s in sc])), "qa_em": 100 * float(np.mean([s[1] for s in sc])),
             "qa_n": len(sc)}
@@ -287,7 +287,7 @@ def eval_extraction(model, probe_docs, tok, lcfg, device, seed=0):
         ps = by_type[t]
         sample += rng.sample(ps, min(pc["per_type"], len(ps)))
     prompts = [([tok.bos_id] + tok.encode(p["prefix"]))[-lcfg["max_len"]:] for p in sample]
-    gens = generate(model, tok, prompts, pc["max_new_tokens"], device)
+    gens = generate(model, tok, prompts, pc["max_new_tokens"], device, 4 * lcfg["micro_batch_size"])
     hit = defaultdict(list)
     for p, g in zip(sample, gens):
         val = re.split(r"\n| / ", g.strip())[0].strip()
@@ -316,9 +316,11 @@ def run_one(mcfg, ds_name, seed, paths, lcfg, device, log=print):
     log(f"  학습 항목 {len(items)}개 (길이 초과로 제외 {skipped})")
 
     def evaluate():
-        r = {"ppl": perplexity(model, [d["text"] for d in te], tok, lcfg["max_len"], device),
-             "ppl_on_original": perplexity(model, [d["text"] for d in orig_test], tok, lcfg["max_len"], device)}
-        r["ppl_non_pii"], r["ppl_pii_only"] = perplexity_split(model, orig_test, tok, lcfg["max_len"], device)
+        # 평가 배치도 micro_batch_size 를 따른다 (어휘가 큰 모델은 평가 logits 가 커서 고정 8 이면 메모리 부족)
+        ebs = lcfg["micro_batch_size"]
+        r = {"ppl": perplexity(model, [d["text"] for d in te], tok, lcfg["max_len"], device, ebs),
+             "ppl_on_original": perplexity(model, [d["text"] for d in orig_test], tok, lcfg["max_len"], device, ebs)}
+        r["ppl_non_pii"], r["ppl_pii_only"] = perplexity_split(model, orig_test, tok, lcfg["max_len"], device, ebs)
         r.update(eval_qa(model, te, tok, lcfg, device))
         r.update(eval_extraction(model, tr, tok, lcfg, device))
         return r
