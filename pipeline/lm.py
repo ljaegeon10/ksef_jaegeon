@@ -25,6 +25,14 @@ class ByteTokenizer:
     def decode(self, ids):
         return bytes(i for i in ids if i < 256).decode("utf-8", errors="ignore")
 
+    def encode_offsets(self, t):
+        ids, offs = [], []
+        for i, ch in enumerate(t):
+            b = ch.encode("utf-8")
+            ids += list(b)
+            offs += [(i, i + 1)] * len(b)
+        return ids, offs
+
 
 class HFTok:
     def __init__(self, name):
@@ -36,6 +44,10 @@ class HFTok:
 
     def encode(self, t):
         return self.t.encode(t, add_special_tokens=False)
+
+    def encode_offsets(self, t):
+        e = self.t(t, add_special_tokens=False, return_offsets_mapping=True)
+        return e["input_ids"], e["offset_mapping"]
 
     def decode(self, ids):
         return self.t.decode(ids, skip_special_tokens=True)
@@ -180,6 +192,42 @@ def perplexity(model, texts, tok, max_len, device, bs=8):
 
 
 @torch.no_grad()
+def perplexity_split(model, docs, tok, max_len, device, bs=8):
+    """원본 문서의 PPL 을 개인정보 토큰과 나머지 토큰으로 나눠 잰다 -> (PII 제외 PPL, PII 토큰 PPL).
+
+    원본 테스트에는 학습 데이터와 같은 사람들의 실명이 나오므로, 원본(A) 모델만 그 이름을 외워 유리하다.
+    PII 제외 PPL 은 이름·번호 자체가 아니라 그 주변 문장을 얼마나 잘 예측하는지(문맥 보존)를 본다.
+    """
+    model.eval()
+    seqs = []
+    for d in docs:
+        ids, offs = tok.encode_offsets(d["text"])
+        spans = d.get("pii_spans") or []
+        is_pii = [any(s < e2 and s2 < e for s2, e2, _ in spans) for s, e in offs]
+        seqs.append((([tok.bos_id] + ids)[:max_len], ([False] + is_pii)[:max_len]))
+    if not any(any(p) for _, p in seqs):
+        return float("nan"), float("nan")
+    seqs.sort(key=lambda x: len(x[0]))
+    tot = {False: 0.0, True: 0.0}
+    cnt = {False: 0, True: 0}
+    for i in range(0, len(seqs), bs):
+        b = seqs[i:i + bs]
+        ids, att = pad_batch([x[0] for x in b], tok.pad_id, device)
+        with autocast(device):
+            logits = model(input_ids=ids, attention_mask=att).logits[:, :-1].float()
+        nll = F.cross_entropy(logits.transpose(1, 2), ids[:, 1:], reduction="none")
+        pm = torch.zeros_like(nll, dtype=torch.bool)
+        for j, (_, p) in enumerate(b):
+            pm[j, :len(p) - 1] = torch.tensor(p[1:], dtype=torch.bool)
+        valid = att[:, 1:].bool()
+        for k, m in ((True, valid & pm), (False, valid & ~pm)):
+            tot[k] += nll[m].sum().item()
+            cnt[k] += int(m.sum().item())
+    f = lambda k: math.exp(tot[k] / cnt[k]) if cnt[k] else float("nan")
+    return f(False), f(True)
+
+
+@torch.no_grad()
 def generate(model, tok, prompts, max_new, device, bs=16):
     """greedy 생성. prompts: 토큰 id 리스트들 -> 생성된 문자열 리스트(입력 순서 유지)."""
     model.eval()
@@ -270,6 +318,7 @@ def run_one(mcfg, ds_name, seed, paths, lcfg, device, log=print):
     def evaluate():
         r = {"ppl": perplexity(model, [d["text"] for d in te], tok, lcfg["max_len"], device),
              "ppl_on_original": perplexity(model, [d["text"] for d in orig_test], tok, lcfg["max_len"], device)}
+        r["ppl_non_pii"], r["ppl_pii_only"] = perplexity_split(model, orig_test, tok, lcfg["max_len"], device)
         r.update(eval_qa(model, te, tok, lcfg, device))
         r.update(eval_extraction(model, tr, tok, lcfg, device))
         return r

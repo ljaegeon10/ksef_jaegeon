@@ -49,6 +49,7 @@ def build(abc_dir, out_dir, lines_per_doc=20, ctx_chars=400, log=print):
         for d in range(0, n, lines_per_doc):
             texts = {k: "" for k in names}
             probes = {k: [] for k in names}
+            pii = []  # 원본(A) 문서에서 탐지된 개인정보 구간: 'PII 제외 PPL' 용
             for i in range(d, min(n, d + lines_per_doc)):
                 a, b, c = lines["A"][i], lines["B"][i], lines["C"][i]
                 sa, sc = _spans(b, a), _spans(b, c)
@@ -60,6 +61,7 @@ def build(abc_dir, out_dir, lines_per_doc=20, ctx_chars=400, log=print):
                     if texts[k]:
                         texts[k] += "\n"
                 base = {k: len(texts[k]) for k in names}
+                pii += [[base["A"] + s, base["A"] + e, lab] for s, e, lab in sa]
                 if split == "train":  # 추출 공격은 학습 문서에 대해서만
                     for (s, e, lab), (bs, _, _), (cs, _, _) in zip(sa, sb, sc):
                         gold = a[s:e]
@@ -72,7 +74,7 @@ def build(abc_dir, out_dir, lines_per_doc=20, ctx_chars=400, log=print):
                 texts["C"] += c
             for k in names:
                 rows[k].append({"id": f"{split}-{d // lines_per_doc}", "split": split, "text": texts[k],
-                                "qa": [], "probes": probes[k]})
+                                "qa": [], "probes": probes[k], "pii_spans": pii if k == "A" else []})
     paths = {}
     for k in names:
         paths[k] = os.path.join(out_dir, f"{k}.jsonl")
