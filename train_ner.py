@@ -5,21 +5,26 @@
   python train_ner.py                                   # klue/roberta-base, 글자 단위 입력 (기존 방식)
   python train_ner.py --model klue/roberta-large --mode sentence --epochs 10 --grad-accum 2
   python train_ner.py --eval-only LA2CA/detact_ner      # 기존 모델 평가만
+  python train_ner.py --model klue/roberta-large --mode sentence --chat-aug 6000   # 채팅체 적응 (권장)
 
 --mode
   char      각 글자를 하나의 word 로 넣는다 (기존 방식, KLUE 토큰이 글자 단위라 바로 맞음)
   sentence  문장을 통째로 토크나이즈하고 offset 으로 글자 라벨을 맞춘다 (사전학습 때와 같은 입력)
 평가는 두 모드 모두 '공백을 뺀 글자 단위' BIO 로 바꿔 같은 기준(seqeval 기본 규칙)으로 계산하므로 서로 비교 가능하다.
 최적 체크포인트는 인명(PS) F1 기준으로 고른다. 학습 후 PS 로짓에 bias 를 더해 recall-precision 변화를 함께 기록한다.
+--chat-aug N: 채팅체 합성 문장 N 개(가상 이름 + 이름 아닌 채팅 표현)를 학습 데이터에 섞는다 (pipeline/chat_ner.py).
+  별도 시드로 만든 채팅체 평가 문장(--chat-eval 개)으로 채팅 PS 정밀도·재현율도 따로 기록한다.
+  체크포인트는 그대로 KLUE 검증 PS F1 로 고른다 (예전 모델과 같은 기준으로 비교 가능).
 결과: <output>/ner_metrics.json, <output>/ksef_ner.json (run_all.py 가 읽는 입력 방식 정보)
 """
 import argparse
 import json
 import os
+import sys
 
 import numpy as np
 import torch
-from datasets import load_dataset
+from datasets import Dataset, concatenate_datasets, load_dataset
 from transformers import (AutoModelForTokenClassification, AutoTokenizer, DataCollatorForTokenClassification,
                           EarlyStoppingCallback, Trainer, TrainingArguments)
 
@@ -38,6 +43,8 @@ ap.add_argument("--max-len", type=int, default=256)
 ap.add_argument("--max-train", type=int, default=None, help="디버그용: 학습 문장 수 제한")
 ap.add_argument("--max-eval", type=int, default=None, help="디버그용: 검증 문장 수 제한")
 ap.add_argument("--eval-only", default=None, help="학습 없이 이 모델(경로/허브 id)을 평가")
+ap.add_argument("--chat-aug", type=int, default=0, help="학습에 섞을 채팅체 합성 문장 수 (0 이면 KLUE 만)")
+ap.add_argument("--chat-eval", type=int, default=1000, help="채팅체 합성 평가 문장 수")
 a = ap.parse_args()
 
 ds = load_dataset("klue/klue", "ner")
@@ -48,6 +55,14 @@ if a.max_eval:
 label_list = ds["train"].features["ner_tags"].feature.names
 id2label, label2id = dict(enumerate(label_list)), {l: i for i, l in enumerate(label_list)}
 O = label2id["O"]
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from pipeline import chat_ner  # noqa: E402
+
+feats = ds["train"].features
+if a.chat_aug:  # 학습용과 평가용은 다른 시드 (같은 문장이 겹치지 않게)
+    aug = Dataset.from_list(chat_ner.make(a.chat_aug, label2id, seed=a.seed), features=feats)
+    ds["train"] = concatenate_datasets([ds["train"], aug]).shuffle(seed=a.seed)
+ds["chat"] = Dataset.from_list(chat_ner.make(a.chat_eval, label2id, seed=10_000 + a.seed), features=feats)
 src = a.eval_only or a.model
 tok = AutoTokenizer.from_pretrained(src)
 
@@ -215,10 +230,14 @@ for b in (0.0, 0.5, 1.0, 1.5, 2.0, 3.0):
     sweep.append({"ps_bias": b, **{k: round(ps.get(k, 0.0), 4) for k in ("precision", "recall", "f1")}})
 
 ps = base.get("PS", {})
-m = {"model": src, "mode": a.mode, "split": "klue validation", "n_sentences": len(ds["validation"]),
+cl = trainer.predict(tokenized["chat"]).predictions
+chat = evaluate_logits(cl[0] if isinstance(cl, tuple) else cl, "chat").get("PS", {})
+m = {"model": src, "mode": a.mode, "chat_aug": a.chat_aug, "split": "klue validation", "n_sentences": len(ds["validation"]),
      "f1": base["overall"]["f1"], "precision": base["overall"]["precision"], "recall": base["overall"]["recall"],
      "PS_f1": ps.get("f1"), "PS_precision": ps.get("precision"), "PS_recall": ps.get("recall"),
-     "PS_support": ps.get("support"), "per_type": base, "ps_bias_sweep": sweep}
+     "PS_support": ps.get("support"), "per_type": base, "ps_bias_sweep": sweep,
+     "chat_synthetic": {"n_sentences": len(ds["chat"]), "PS_precision": chat.get("precision", 0.0),
+                        "PS_recall": chat.get("recall", 0.0), "PS_f1": chat.get("f1", 0.0)}}
 out = a.output if not a.eval_only else os.path.join(a.output, "eval_" + src.replace("/", "_"))
 os.makedirs(out, exist_ok=True)
 json.dump(m, open(os.path.join(out, "ner_metrics.json"), "w"), indent=1, ensure_ascii=False)
@@ -226,6 +245,9 @@ json.dump({"input_mode": a.mode}, open(os.path.join(out, "ksef_ner.json"), "w"))
 
 print(f"\n[글자 단위, KLUE 검증 {len(ds['validation'])}문장] 전체 F1 {m['f1']:.4f} | "
       f"PS P {m['PS_precision']:.4f} R {m['PS_recall']:.4f} F1 {m['PS_f1']:.4f} (정답 {m['PS_support']}개)")
+c = m["chat_synthetic"]
+print(f"[채팅체 합성 {c['n_sentences']}문장] PS P {c['PS_precision']:.4f} R {c['PS_recall']:.4f} F1 {c['PS_f1']:.4f} "
+      "(학습에 섞은 생성기와 같은 방식이라 낙관적인 값)")
 print("PS bias 를 더했을 때 (검증셋으로 고른 값이라 낙관적인 추정임):")
 for s in sweep:
     print(f"  bias {s['ps_bias']:>3}: P {s['precision']:.4f}  R {s['recall']:.4f}  F1 {s['f1']:.4f}")
