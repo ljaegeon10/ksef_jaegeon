@@ -7,3 +7,7 @@ results/runs/
 data/
 compare_samples*.tsv
 ner_view*.html
+retrain_log.txt
+ner_v2_chat/
+ner_eval_old/
+ner_large_sentence/
