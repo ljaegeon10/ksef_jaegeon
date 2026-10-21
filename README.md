@@ -61,6 +61,9 @@ QA 과제 설계: 한 대화에서 모든 참가자가 같은 속성(취미·음
 
 ## 카카오톡 데이터로 실험 (PC 에서)
 
+한 번에: `python retrain.py` (보관 → 원본 정리 → NER 재학습 → A/B/C 생성 → 뷰어, 끝난 단계는 건너뜀),
+확인 후 `python retrain.py --stages lm` 으로 언어모델 실험. 단계별로 하려면 아래 명령을 차례로.
+
 ```bash
 # 0) 원본 정리: 멘션(@별명)과 이상한 감탄사(아아ㅏ아ㅏㅏㅏ, ㅏㅏㅏ, 으아아악)를 지운 새 오리지널
 python tools/clean_kakao.py --src <기존 ksef 폴더> --out <ksef_clean>
