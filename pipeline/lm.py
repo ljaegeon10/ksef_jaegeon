@@ -304,7 +304,39 @@ def read_jsonl(path):
     return [json.loads(l) for l in open(path, encoding="utf-8")]
 
 
-def run_one(mcfg, ds_name, seed, paths, lcfg, device, log=print):
+def save_model(model, mcfg, lcfg, ds_name, seed, d):
+    """학습된 모델 저장 (LoRA 면 어댑터만, 수십 MB). tools/chat_lm.py 로 불러와 직접 대화해 볼 수 있다.
+    원본(A) 모델은 개인정보를 외우고 있으므로 PC 밖으로 내보내지 말 것."""
+    os.makedirs(d, exist_ok=True)
+    model.save_pretrained(d)
+    json.dump({"model": mcfg, "method": lcfg["method"], "dataset": ds_name, "seed": seed, "epochs": int(lcfg["epochs"]),
+               "max_len": lcfg["max_len"]}, open(os.path.join(d, "ksef_lm.json"), "w"), ensure_ascii=False, indent=1)
+
+
+def load_trained(dirs, device):
+    """save_model 로 저장한 모델들 -> (tok, {이름: (모델, 어댑터 이름 또는 None)}).
+    LoRA 는 같은 기본 모델 하나에 어댑터를 여러 개 얹고, '기본' 항목(어댑터 끈 상태)도 함께 돌려준다."""
+    metas = [json.load(open(os.path.join(d, "ksef_lm.json"), encoding="utf-8")) for d in dirs]
+    m0 = metas[0]
+    names = [f"{m['dataset']}" + (f"_{m['seed']}" if sum(x["dataset"] == m["dataset"] for x in metas) > 1 else "")
+             for m in metas]
+    if m0["model"].get("arch") == "tiny" or m0["method"] != "lora":
+        from transformers import AutoModelForCausalLM
+        tok = ByteTokenizer() if m0["model"].get("arch") == "tiny" else HFTok(m0["model"]["hub"])
+        return tok, {n: (AutoModelForCausalLM.from_pretrained(d).to(device).eval(), None) for n, d in zip(names, dirs)}
+    assert all(m["model"]["hub"] == m0["model"]["hub"] for m in metas), "같은 기본 모델의 어댑터만 함께 불러올 수 있습니다"
+    from peft import PeftModel
+    from transformers import AutoModelForCausalLM
+    tok = HFTok(m0["model"]["hub"])
+    base = AutoModelForCausalLM.from_pretrained(m0["model"]["hub"], dtype=torch.bfloat16 if use_bf16(device) else torch.float32)
+    model = PeftModel.from_pretrained(base, dirs[0], adapter_name=names[0])
+    for n, d in zip(names[1:], dirs[1:]):
+        model.load_adapter(d, adapter_name=n)
+    model.to(device).eval()
+    return tok, {"기본(학습 전)": (model, ""), **{n: (model, n) for n in names}}
+
+
+def run_one(mcfg, ds_name, seed, paths, lcfg, device, log=print, save_dir=None):
     set_seed(seed)
     docs = read_jsonl(paths[ds_name])
     orig_test = [d for d in read_jsonl(paths["A"]) if d["split"] == "test"]
@@ -346,6 +378,9 @@ def run_one(mcfg, ds_name, seed, paths, lcfg, device, log=print):
     if lcfg.get("utility_epoch"):
         m["utility_epoch"] = int(lcfg["utility_epoch"])
     m["seconds"] = time.time() - t0
+    if save_dir:
+        save_model(model, mcfg, lcfg, ds_name, seed, save_dir)
+        log(f"  모델 저장: {save_dir}")
     del model
     if device.startswith("cuda"):
         torch.cuda.empty_cache()
