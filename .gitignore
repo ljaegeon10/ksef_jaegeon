@@ -12,5 +12,5 @@ ner_v2_chat/
 ner_eval_old/
 ner_large_sentence/
 names.json
-name_review*.html
+name_review.html
 candidates.json

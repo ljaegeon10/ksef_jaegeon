@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>이름 사전 검수</title>
+<style>
+:root{--bg:#f7f6f2;--card:#fff;--ink:#1d2433;--sub:#5b6270;--line:#dcd8cc;--name:#1f7a4d;--amb:#b7791f;--not:#8a8f98;--hit:#cdeedd;--miss:#eee8d6;--focus:#2f5da8}
+@media (prefers-color-scheme:dark){:root{--bg:#15181e;--card:#1e222a;--ink:#e8eaee;--sub:#a3a9b5;--line:#343a46;--name:#4cc38a;--amb:#e0a43c;--not:#7d8390;--hit:#1f4a36;--miss:#3d3826;--focus:#6c9cf0}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Noto Sans KR",system-ui,sans-serif}
+header{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line);padding:12px 16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+h1{font-size:18px;margin:0 12px 0 0}
+.prog{font-weight:700}
+button,select,input,textarea{font:inherit;color:inherit}
+button{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:5px 10px;cursor:pointer}
+button.on.name{background:var(--name);color:#fff;border-color:var(--name)}
+button.on.amb{background:var(--amb);color:#fff;border-color:var(--amb)}
+button.on.not{background:var(--not);color:#fff;border-color:var(--not)}
+input[type=search],select{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:5px 8px}
+main{padding:12px 16px;max-width:1100px;margin:0 auto}
+.help{color:var(--sub);font-size:13px;margin:0 0 12px}
+.row{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:0 0 8px;display:grid;grid-template-columns:minmax(150px,220px) 1fr;gap:10px}
+.row.focus{outline:2px solid var(--focus)}
+.row.l-name{border-left:6px solid var(--name)}.row.l-amb{border-left:6px solid var(--amb)}.row.l-not{border-left:6px solid var(--not)}
+.cand input{width:100%;font-size:18px;font-weight:700;border:1px solid var(--line);border-radius:6px;padding:2px 6px;background:var(--bg)}
+.meta{color:var(--sub);font-size:12px;margin:4px 0}
+.warn{color:var(--amb);font-size:12px;font-weight:700}
+.btns{display:flex;gap:6px;margin-top:6px}
+.ex{font-size:13px;margin:2px 0;overflow-wrap:anywhere}
+.ex b{padding:0 2px;border-radius:3px}
+.ex.h b{background:var(--hit)}.ex.m b{background:var(--miss)}
+.tag{display:inline-block;font-size:11px;color:var(--sub);border:1px solid var(--line);border-radius:4px;padding:0 4px;margin-right:4px}
+textarea{width:100%;min-height:60px;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px}
+@media (max-width:640px){.row{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+  <h1>이름 사전 검수</h1>
+  <span class="prog" id="prog"></span>
+  <select id="flt"><option value="todo">미검수</option><option value="all">전체</option><option value="name">이름</option><option value="amb">애매</option><option value="not">아님</option></select>
+  <input type="search" id="q" placeholder="찾기">
+  <button id="bulk" title="채팅체 필터가 이름이 아니라고 본 미검수 후보를 모두 '아님'으로">필터 추천 일괄 '아님'</button>
+  <button id="save"><b>저장 (names.json)</b></button>
+  <label><button id="loadb">불러오기</button><input type="file" id="load" accept=".json" hidden></label>
+</header>
+<main>
+  <p class="help">많이 나온 후보부터 정렬. <b>이름</b>=어디에 나오든 지움 · <b>애매</b>=일반 단어로도 쓰임('지연', '하늘'), NER 이 이름이라고 할 때만 지움 · <b>아님</b>=지우지 않음.
+  초록 예시=NER 이 잡은 자리, 노랑 예시=NER 이 안 잡은 자리 (노랑이 일반 단어면 '애매'). 이름에 조사가 붙어 있으면 입력칸에서 고친 뒤 '이름'.
+  단축키: j/k 이동, 1 이름, 2 애매, 3 아님. 진행 상황은 이 브라우저에 자동 저장되지만, 끝나면 꼭 <b>저장</b>을 눌러 names.json 을 받으세요.
+  이 파일과 names.json 에는 실제 이름과 대화가 들어 있습니다. PC 에서만 보고 어디에도 올리지 마세요.</p>
+  <p><b>직접 추가</b> (후보에 없는 이름·별명, 쉼표나 줄바꿈으로 구분 — '이름'으로 저장됨)</p>
+  <textarea id="manual"></textarea>
+  <div id="list"></div>
+</main>
+<script>
+const DATA = /*__DATA__*/null;
+const C = DATA.candidates, KEY = "ksef_name_review:" + DATA.meta.src;
+let st = {dec: {}, manual: ""};
+try { st = Object.assign(st, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch (e) {}
+const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} };
+const LBL = {name: "이름", amb: "애매", not: "아님"};
+const $ = id => document.getElementById(id);
+const esc = s => s.replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+let shown = [], focus = 0;
+
+function ex(e, cls) { return `<div class="ex ${cls}">${esc(e.pre)}<b>${esc(e.hit)}</b>${esc(e.post)}</div>`; }
+function rowHtml(c, i) {
+  const d = st.dec[c.text] || {};
+  const warn = c.total >= 3 && c.ner_hits / c.total < 0.5 ? `<div class="warn">NER 이 ${c.total}번 중 ${c.ner_hits}번만 잡음 → 일반 단어로도 쓰이는지 확인</div>` : "";
+  return `<div class="row ${d.l ? "l-" + d.l : ""}" data-i="${i}">
+    <div class="cand"><input value="${esc(d.edit ?? c.text)}" data-edit>
+      <div class="meta">등장 ${c.total} · NER ${c.ner_hits} · 모델 ${c.models.map(m => m + 1).join(",")}${c.filter ? " · 필터: 이름 아님 추정" : ""}</div>${warn}
+      <div class="btns">${["name", "amb", "not"].map((k, n) => `<button class="${k} ${d.l === k ? "on" : ""}" data-l="${k}">${n + 1} ${LBL[k]}</button>`).join("")}</div></div>
+    <div>${c.ex_hit.map(e => ex(e, "h")).join("")}${c.ex_miss.map(e => ex(e, "m")).join("")}</div></div>`;
+}
+function stats() {
+  const done = C.filter(c => st.dec[c.text]?.l).length, occ = C.reduce((a, c) => a + c.total, 0);
+  const cov = C.filter(c => st.dec[c.text]?.l).reduce((a, c) => a + c.total, 0);
+  $("prog").textContent = `검수 ${done} / ${C.length} 후보 · 등장 횟수 기준 ${(100 * cov / Math.max(1, occ)).toFixed(0)}%`;
+}
+function render() {
+  const f = $("flt").value, q = $("q").value.trim();
+  shown = C.map((c, i) => i).filter(i => {
+    const l = st.dec[C[i].text]?.l;
+    return (f === "all" || (f === "todo" ? !l : l === f)) && (!q || C[i].text.includes(q));
+  }).slice(0, 300);
+  $("list").innerHTML = shown.map(i => rowHtml(C[i], i)).join("") || "<p>해당 후보가 없습니다.</p>";
+  focus = 0; mark(); stats();
+}
+function mark() { document.querySelectorAll(".row").forEach((r, n) => r.classList.toggle("focus", n === focus)); }
+function setLabel(i, l) {
+  const c = C[i], d = st.dec[c.text] || {};
+  const inp = document.querySelector(`.row[data-i="${i}"] [data-edit]`);
+  d.l = d.l === l ? undefined : l;
+  if (inp && inp.value.trim() !== c.text) d.edit = inp.value.trim();
+  st.dec[c.text] = d; persist();
+  const r = document.querySelector(`.row[data-i="${i}"]`);
+  if (r) r.outerHTML = rowHtml(c, i);
+  mark(); stats();
+}
+$("list").addEventListener("click", e => {
+  const b = e.target.closest("button[data-l]"); if (!b) return;
+  const r = b.closest(".row"); focus = [...document.querySelectorAll(".row")].indexOf(r);
+  setLabel(+r.dataset.i, b.dataset.l);
+});
+$("list").addEventListener("change", e => {
+  if (!e.target.matches("[data-edit]")) return;
+  const i = +e.target.closest(".row").dataset.i, d = st.dec[C[i].text] || {};
+  d.edit = e.target.value.trim(); st.dec[C[i].text] = d; persist();
+});
+document.addEventListener("keydown", e => {
+  if (e.target.matches("input,textarea,select")) return;
+  const rows = document.querySelectorAll(".row");
+  if (e.key === "j" || e.key === "k") { focus = Math.max(0, Math.min(rows.length - 1, focus + (e.key === "j" ? 1 : -1))); mark(); rows[focus]?.scrollIntoView({block: "center"}); }
+  const l = {"1": "name", "2": "amb", "3": "not"}[e.key];
+  if (l && rows[focus]) { setLabel(+rows[focus].dataset.i, l); const n = document.querySelectorAll(".row"); if (focus < n.length - 1) { focus++; mark(); n[focus].scrollIntoView({block: "center"}); } }
+});
+$("flt").onchange = render; $("q").oninput = render;
+$("manual").value = st.manual || ""; $("manual").oninput = e => { st.manual = e.target.value; persist(); };
+$("bulk").onclick = () => { let n = 0; C.forEach(c => { if (c.filter && !st.dec[c.text]?.l) { st.dec[c.text] = {l: "not"}; n++; } }); persist(); render(); alert(`${n}개를 '아님'으로 표시했습니다.`); };
+$("save").onclick = () => {
+  const out = {names: new Set(), ambiguous: new Set(), not_names: new Set()};
+  const key = {name: "names", amb: "ambiguous", not: "not_names"};
+  C.forEach(c => { const d = st.dec[c.text]; if (!d?.l) return; const v = (d.edit || c.text).trim(); if (v) out[key[d.l]].add(v); if (d.l !== "not" && v !== c.text) out.not_names.add(c.text); });
+  (st.manual || "").split(/[,\n]/).map(s => s.trim()).filter(Boolean).forEach(s => out.names.add(s));
+  out.not_names.forEach(s => { if (out.names.has(s) || out.ambiguous.has(s)) out.not_names.delete(s); });
+  const res = {names: [...out.names].sort(), ambiguous: [...out.ambiguous].sort(), not_names: [...out.not_names].sort(),
+    reviewed: C.filter(c => st.dec[c.text]?.l).length, candidates: C.length, manual: (st.manual || "").split(/[,\n]/).filter(s => s.trim()).length};
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(res, null, 1)], {type: "application/json"}));
+  a.download = "names.json"; a.click();
+};
+$("loadb").onclick = () => $("load").click();
+$("load").onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  const d = JSON.parse(await f.text()), m = {names: "name", ambiguous: "amb", not_names: "not"};
+  const known = new Set(C.map(c => c.text)), extra = [];
+  for (const [k, l] of Object.entries(m)) (d[k] || []).forEach(s => { if (known.has(s)) st.dec[s] = {l}; else if (l === "name") extra.push(s); });
+  st.manual = [...new Set([...(st.manual || "").split(/[,\n]/).map(s => s.trim()).filter(Boolean), ...extra])].join(", ");
+  $("manual").value = st.manual; persist(); render();
+};
+render();
+</script>
+</body>
+</html>
