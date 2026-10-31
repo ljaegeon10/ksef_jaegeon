@@ -10,6 +10,8 @@
         전화·이메일은 해시에서 만든 가짜 값, 주민번호는 [RRN].
         --pseudo-style v2(기본): 자연스러운 이름 음절 + 끝 글자 받침 유무 유지(조사 일치) + '김민수'/'민수' 이름 공유.
         --pseudo-style v1: 예전 방식(합성 실명 음절을 뺀 음절, 이름 통째로 매핑).
+--names <names.json>: tools/name_candidates.py 로 검수한 이름 사전. 사전의 이름은 데이터 어디에 나오든 지우고(NER 이 놓쳐도),
+        '아님'은 NER 이 잡아도 버리고, '애매'는 NER 이 이름이라고 할 때만 지운다. stats.json 에 NER 단독 대비 통계가 남는다.
 --reuse <기존 출력 폴더>: NER 을 다시 돌리지 않고 그 폴더의 오리지널·제거를 그대로 복사하고 치환만 새로 만든다.
         탐지 위치가 완전히 같으므로 기존 A·B 학습 결과를 그대로 쓰고 C 만 다시 학습하면 된다.
 탐지: 정규식(이메일·전화·주민번호) + NER(인명). 같은 탐지 결과로 제거·치환을 만들므로 둘의 차이는 '처리 방식'뿐이다.
@@ -23,7 +25,7 @@ import sys
 import unicodedata
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from pipeline.pii import Detector, Pseudonymizer, apply, load_or_create_secret  # noqa: E402
+from pipeline.pii import Detector, Pseudonymizer, apply, load_names, load_or_create_secret  # noqa: E402
 
 TAGS = {"PER": "[NAME]", "EMAIL": "[EMAIL]", "PHONE": "[PHONE]", "RRN": "[RRN]"}
 
@@ -120,6 +122,7 @@ def main():
     ap.add_argument("--compare-with", default=None, help="기존 ksef 폴더 (제거 데이터와 일치율 비교)")
     ap.add_argument("--no-name-filter", action="store_true", help="채팅체 오탐 제거 규칙(ㅇㅃㄴ, 야야야 등)을 끈다")
     ap.add_argument("--pseudo-style", default="v2", choices=["v1", "v2"])
+    ap.add_argument("--names", default=None, help="검수한 이름 사전 names.json (tools/name_candidates.py)")
     ap.add_argument("--reuse", default=None, help="기존 make_abc 출력 폴더: 오리지널·제거를 그대로 쓰고 치환만 새로 만든다")
     a = ap.parse_args()
     if not a.reuse and not (a.src and a.ner):
@@ -140,7 +143,8 @@ def main():
 
     src_dir = find_dir(a.src, "오리지널")
     splits = {s: read(os.path.join(src_dir, f"{s}.jsonl")) for s in ("train", "test")}
-    det = Detector(ner, name_filter=not a.no_name_filter)
+    name_dict = load_names(a.names) if a.names else None
+    det = Detector(ner, name_filter=not a.no_name_filter, names=name_dict)
     spans = {s: det.detect_many(t) for s, t in splits.items()}
 
     names = {t[x:y] for s in splits for t, sp in zip(splits[s], spans[s]) for x, y, lab in sp if lab == "PER"}
@@ -159,6 +163,12 @@ def main():
                 stats["detected"][s][lab] += 1
     stats["unique_names"] = len(names)
     stats["filtered_non_names"] = det.filtered  # 이름이 아니라고 걸러낸 NER 결과 수
+    if name_dict:
+        ds = det.stats
+        stats["name_dict"] = {k: len(v) for k, v in name_dict.items()}
+        stats["detector"] = dict(ds)
+        # 검수한 사전을 정답으로 볼 때, NER 단독이 사전 이름 등장 위치 중 몇 %를 잡았나 (NER 의 실제 데이터 재현율 근사)
+        stats["ner_recall_on_dict_names"] = ds["dict_spans_found_by_ner"] / max(1, ds["dict_spans"])
     pseudo.save(os.path.join(a.out, "pseudonym_map.json"))
 
     if a.compare_with:  # 기존 제거 데이터의 [NAME] 위치와 비교
