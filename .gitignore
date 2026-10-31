@@ -14,3 +14,4 @@ ner_large_sentence/
 names.json
 name_review.html
 candidates.json
+results/*/models/

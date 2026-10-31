@@ -60,6 +60,8 @@ def main():
     ap.add_argument("--datasets", default="ABC", help="학습할 데이터셋 (예: A = 원본만, 학습량 정하기용 예비 실험)")
     ap.add_argument("--epochs", type=int, help="lm.epochs 덮어쓰기")
     ap.add_argument("--lr", type=float, help="lm.lr 덮어쓰기")
+    ap.add_argument("--save-models", action="store_true",
+                    help="학습한 모델(LoRA 어댑터)을 결과 폴더 models/ 에 저장 -> tools/chat_lm.py 로 직접 대화. 원본(A) 모델은 개인정보를 외우고 있으니 PC 밖으로 내보내지 말 것")
     ap.add_argument("--micro-batch", type=int,
                     help="GPU 에 한 번에 올리는 문서 수 (유효 배치 크기는 그대로라 결과 폴더도 그대로). 메모리 부족·느려짐 시 2 또는 1")
     ap.add_argument("--ner-metrics", help="train_ner.py 의 ner_metrics.json (리포트 표시용)")
@@ -89,6 +91,7 @@ def main():
     out = os.path.join(cfg["results_root"], f"{a.profile}_{fp([data_fp, lm_cfg])}")
     if a.micro_batch:  # 기울기 누적이라 학습 결과는 같다: 결과 폴더(지문)에 넣지 않는다
         cfg["lm"]["micro_batch_size"] = a.micro_batch
+    cfg["save_models"] = a.save_models  # 결과에 영향 없음: 지문에 넣지 않는다
     if a.force:
         shutil.rmtree(work, ignore_errors=True), shutil.rmtree(out, ignore_errors=True)
     os.makedirs(os.path.join(out, "runs"), exist_ok=True)
@@ -156,10 +159,11 @@ def run_experiments(cfg, paths, out, device, log, profile, ner_m, det, n_train, 
         for mcfg in cfg["lm"]["models"]:
             for ds in cfg.get("datasets", "ABC"):
                 rp = os.path.join(out, "runs", f"{mcfg['id']}_{ds}_{seed}.json")
-                if os.path.exists(rp):
-                    continue
+                md = os.path.join(out, "models", f"{mcfg['id']}_{ds}_{seed}") if cfg.get("save_models") else None
+                if os.path.exists(rp) and not (md and not os.path.exists(os.path.join(md, "ksef_lm.json"))):
+                    continue  # 결과가 있으면 건너뜀 (--save-models 인데 모델이 없으면 다시 학습해 저장)
                 log(f"[run] model={mcfg['id']} dataset={ds} seed={seed}")
-                m = lm.run_one(mcfg, ds, seed, paths, cfg["lm"], device, log)
+                m = lm.run_one(mcfg, ds, seed, paths, cfg["lm"], device, log, save_dir=md)
                 json.dump(m, open(rp, "w"), indent=1)
                 log(f"  -> PPL(원본)={m['ppl_on_original']:.2f} PII추출={m['pii_extraction']:.2f}% ({m['seconds']:.0f}s)")
 
