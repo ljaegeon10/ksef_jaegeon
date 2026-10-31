@@ -63,6 +63,7 @@ class Detector:
         self.stats = {k: 0 for k in ("dict_spans", "dict_spans_found_by_ner", "ner_spans", "ner_kept_ambiguous",
                                      "ner_kept_unreviewed", "ner_dropped_not_name", "ner_dropped_filter")}
         self.names = names
+        self.unreviewed = {}  # 사전에 없어 NER 판단대로 지운 문자열 -> 횟수 (개수만 통계에 남김)
         self.name_rx = None
         if names:
             exact = sorted((n for n in names["names"] if len(n) >= 2), key=len, reverse=True)
@@ -98,7 +99,11 @@ class Detector:
             keep = []
             for s, e in ner:
                 st["ner_spans"] += 1
-                x = t[s:e]
+                x = t[s:e].strip()
+                s += t[s:e].find(x) if x else 0
+                e = s + len(x)
+                if not x:
+                    continue
                 if hit(s, e, rs) or hit(s, e, dic):
                     continue
                 if self.names and x in self.names["not_names"]:
@@ -112,6 +117,7 @@ class Detector:
                     continue
                 elif self.names:
                     st["ner_kept_unreviewed"] += 1
+                    self.unreviewed[x] = self.unreviewed.get(x, 0) + 1
                 if self.miss and self.rng.random() < self.miss:
                     continue
                 keep.append((s, e, "PER"))
