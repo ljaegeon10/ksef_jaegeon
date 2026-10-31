@@ -363,7 +363,7 @@ def run_one(mcfg, ds_name, seed, paths, lcfg, device, log=print, save_dir=None):
     by_epoch = {}
 
     def on_epoch(e, loss):
-        if save_dir and e == lcfg.get("utility_epoch"):  # 과적합 전(유창성 측정 시점) 모델도 저장: 직접 대화용
+        if save_dir and e == lcfg.get("utility_epoch") and e < int(lcfg["epochs"]):  # 과적합 전(유창성 측정 시점) 모델도 저장: 직접 대화용
             save_model(model, mcfg, lcfg, ds_name, seed, f"{save_dir}_e{e}", e)
         if e in eval_at:
             by_epoch[str(e)] = dict(evaluate(), train_loss=loss)

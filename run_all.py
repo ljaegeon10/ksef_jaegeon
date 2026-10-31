@@ -161,7 +161,7 @@ def run_experiments(cfg, paths, out, device, log, profile, ner_m, det, n_train, 
                 rp = os.path.join(out, "runs", f"{mcfg['id']}_{ds}_{seed}.json")
                 md = os.path.join(out, "models", f"{mcfg['id']}_{ds}_{seed}") if cfg.get("save_models") else None
                 ue = cfg["lm"].get("utility_epoch")
-                need = [md] + ([f"{md}_e{ue}"] if ue else []) if md else []
+                need = [md] + ([f"{md}_e{ue}"] if ue and ue < int(cfg["lm"]["epochs"]) else []) if md else []
                 if os.path.exists(rp) and all(os.path.exists(os.path.join(d, "ksef_lm.json")) for d in need):
                     continue  # 결과가 있으면 건너뜀 (--save-models 인데 모델이 없으면 다시 학습해 저장)
                 log(f"[run] model={mcfg['id']} dataset={ds} seed={seed}")
