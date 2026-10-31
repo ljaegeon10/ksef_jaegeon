@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""이름 사전 만들기 1단계: NER 들이 찾은 이름 후보를 모아 사람이 검수하는 html 을 만든다.
+
+  python tools/name_candidates.py --src C:\\ksef_data\\ksef_clean --ner ./ner_v2_chat,C:\\ksef_archive\\v1\\ner_large_sentence --out C:\\ksef_data\\names
+
+출력 (<out>, 저장소 밖에 둘 것):
+  candidates.json    후보 문자열, 등장 횟수, NER 이 잡은 횟수, 예시 문장
+  name_review.html   브라우저로 열어 후보마다 [이름 / 애매 / 아님] 을 고르고 '저장' -> names.json 다운로드
+검수가 끝난 names.json 을 make_abc.py --names 로 넘기면 사전 + 정규식으로 제거/치환 데이터를 만든다.
+  이름  데이터 어디에 나오든 모두 지운다 (NER 이 그 줄에서 놓쳐도)
+  애매  이름이기도 하고 일반 단어이기도 함 ('지연'): NER 이 그 자리를 이름이라고 할 때만 지운다
+  아님  NER 이 이름이라고 해도 지우지 않는다
+후보·예시 문장·names.json 에는 실제 이름과 대화가 들어 있다. PC 에서만 보고 어디에도 올리지 말 것.
+"""
+import argparse
+import json
+import os
+import random
+import sys
+from collections import defaultdict
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from make_abc import find_dir, read  # noqa: E402
+from pipeline.name_filter import is_not_name  # noqa: E402
+from pipeline.pii import regex_spans  # noqa: E402
+
+CTX = 28  # 예시 문장에서 후보 앞뒤로 보여 줄 글자 수
+
+
+def snippet(line, s, e):
+    a, b = max(0, s - CTX), min(len(line), e + CTX)
+    return {"pre": ("…" if a else "") + line[a:s], "hit": line[s:e], "post": line[e:b] + ("…" if b < len(line) else "")}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--src", required=True, help="오리지널 폴더가 들어 있는 상위 폴더 (정리본)")
+    ap.add_argument("--ner", required=True, help="NER 모델 폴더/허브 id, 쉼표로 여러 개 (많을수록 후보를 덜 놓침)")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--ps-bias", type=float, default=0.0)
+    ap.add_argument("--device", default=None)
+    a = ap.parse_args()
+
+    import torch
+    from pipeline.ner import HFTagger
+    device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
+    lines = [t for s in ("train", "test") for t in read(os.path.join(find_dir(a.src, "오리지널"), f"{s}.jsonl"))]
+    pii = [regex_spans(t) for t in lines]
+
+    hits = defaultdict(lambda: defaultdict(set))  # 후보 -> 줄 번호 -> {(시작, 모델)}
+    models = [m.strip() for m in a.ner.split(",") if m.strip()]
+    for mi, path in enumerate(models):
+        ner = HFTagger({"person_labels": ["PS", "PER"], "ps_bias": a.ps_bias, "max_len": 256}, device)
+        ner.load(path)
+        print(f"NER {mi + 1}/{len(models)}: {path} ({ner.mode}) ...", flush=True)
+        for i, spans in enumerate(ner.predict(lines)):
+            for s, e in spans:
+                if any(s < y and x < e for x, y, _ in pii[i]):
+                    continue
+                raw = lines[i][s:e]
+                hits[raw.strip()][i].add((s + raw.find(raw.strip()), mi))
+        del ner
+    hits.pop("", None)
+
+    rng = random.Random(0)
+    cands = []
+    for x, by_line in hits.items():
+        ner_lines = sorted(by_line)
+        total = sum(t.count(x) for t in lines)
+        n_hit = sum(len({p for p, _ in v}) for v in by_line.values())
+        ex_hit = []
+        for i in rng.sample(ner_lines, min(3, len(ner_lines))):
+            s = min(p for p, _ in by_line[i])
+            ex_hit.append(snippet(lines[i], s, s + len(x)))
+        miss_lines = [i for i, t in enumerate(lines) if x in t and i not in by_line]
+        ex_miss = []
+        for i in rng.sample(miss_lines, min(3, len(miss_lines))):
+            s = lines[i].find(x)
+            ex_miss.append(snippet(lines[i], s, s + len(x)))
+        cands.append({"text": x, "total": total, "ner_hits": n_hit,
+                      "models": sorted({m for v in by_line.values() for _, m in v}),
+                      "filter": is_not_name(x), "ex_hit": ex_hit, "ex_miss": ex_miss})
+    cands.sort(key=lambda c: (-c["total"], -c["ner_hits"], c["text"]))
+
+    os.makedirs(a.out, exist_ok=True)
+    meta = {"src": os.path.abspath(a.src), "models": models, "lines": len(lines), "candidates": len(cands)}
+    json.dump({"meta": meta, "candidates": cands}, open(os.path.join(a.out, "candidates.json"), "w", encoding="utf-8"),
+              ensure_ascii=False)
+    tpl = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "name_review_template.html"), encoding="utf-8").read()
+    data = json.dumps({"meta": meta, "candidates": cands}, ensure_ascii=False).replace("</", "<\\/")
+    open(os.path.join(a.out, "name_review.html"), "w", encoding="utf-8").write(tpl.replace("/*__DATA__*/null", data))
+    occ = sum(c["total"] for c in cands)
+    top = sum(c["total"] for c in cands[:200])
+    print(f"후보 {len(cands)}개 (전체 {len(lines)}줄). 상위 200개가 후보 등장 횟수의 {top / max(1, occ) * 100:.0f}% 를 차지")
+    print(f"저장: {a.out}/name_review.html  <- 브라우저로 열어 검수 후 '저장' (names.json). 이 폴더는 어디에도 올리지 말 것")
+
+
+if __name__ == "__main__":
+    main()

@@ -61,6 +61,15 @@ QA 과제 설계: 한 대화에서 모든 참가자가 같은 속성(취미·음
 
 ## 카카오톡 데이터로 실험 (PC 에서)
 
+**이름 사전 (가장 정확한 방법)**: 단톡방은 등장인물이 한정돼 있으므로, NER 후보를 사람이 한 번 검수해 이름 사전을 확정한다.
+```bash
+python tools/name_candidates.py --src <ksef_clean> --ner <새 NER>,<예전 NER> --out <names 폴더>   # 후보 + 검수 html
+# name_review.html 을 브라우저로 열어 [이름/애매/아님] 검수 -> 저장 -> names.json
+python tools/make_abc.py --src <ksef_clean> --ner <새 NER> --names <names.json> --out <ksef_v5>
+```
+이름은 어디에 나오든 지우고(NER 이 놓쳐도), '아님'은 버리고, '애매'('지연' 등)는 NER 이 이름이라고 할 때만 지운다.
+stats.json 의 `ner_recall_on_dict_names` = 검수 사전 기준 NER 단독 재현율. 후보·html·names.json 은 실제 이름이 들어 있으니 PC 밖으로 내보내지 않는다.
+
 한 번에: `python retrain.py` (보관 → 원본 정리 → NER 재학습 → A/B/C 생성 → 뷰어, 끝난 단계는 건너뜀),
 확인 후 `python retrain.py --stages lm` 으로 언어모델 실험. 단계별로 하려면 아래 명령을 차례로.
 

@@ -36,10 +36,23 @@ def regex_spans(text):
     return sorted(spans)
 
 
-class Detector:
-    """정규식(구조화 PII) + NER(인명). 겹치면 정규식 우선."""
+def load_names(path):
+    """tools/name_candidates.py 검수 결과(names.json) -> {"names", "ambiguous", "not_names"} 집합."""
+    d = json.load(open(path, encoding="utf-8"))
+    return {k: set(d.get(k, [])) for k in ("names", "ambiguous", "not_names")}
 
-    def __init__(self, ner=None, name_miss_rate=0.0, seed=0, name_filter=True):
+
+class Detector:
+    """정규식(구조화 PII) + 이름. 겹치면 정규식 > 이름 사전 > NER 순서로 우선.
+
+    names(검수한 이름 사전)가 있으면:
+      names      2글자 이상은 문장 어디에 나오든 사전 매칭으로 잡는다 (NER 이 그 줄에서 놓쳐도 잡힘)
+      ambiguous  이름이기도 하고 일반 단어이기도 한 것: NER 이 그 자리를 이름이라고 할 때만 잡는다 (1글자 이름도 여기)
+      not_names  NER 이 이름이라고 해도 버린다
+      사전에 없는 NER 결과는 채팅체 필터만 거쳐 그대로 쓴다 (검수 후 새로 생긴 줄 대비)
+    """
+
+    def __init__(self, ner=None, name_miss_rate=0.0, seed=0, name_filter=True, names=None):
         """name_miss_rate: 탐지된 인명을 확률적으로 놓치게 하는 '시뮬레이션' 변수(기본 0).
         NER 성능이 낮을 때의 유출 위험을 민감도 분석하기 위한 것이며, 실제 NER 성능 측정과는 별개다."""
         self.ner = ner
@@ -47,28 +60,62 @@ class Detector:
         self.rng = random.Random(seed)
         self.name_filter = name_filter  # 채팅체 오탐(ㅇㅃㄴ, 야야야, 헐 ...) 제거 규칙 (pipeline/name_filter.py)
         self.filtered = 0
+        self.stats = {k: 0 for k in ("dict_spans", "dict_spans_found_by_ner", "ner_spans", "ner_kept_ambiguous",
+                                     "ner_kept_unreviewed", "ner_dropped_not_name", "ner_dropped_filter")}
+        self.names = names
+        self.name_rx = None
+        if names:
+            exact = sorted((n for n in names["names"] if len(n) >= 2), key=len, reverse=True)
+            self.ambiguous = names["ambiguous"] | {n for n in names["names"] if len(n) < 2}
+            if exact:  # 긴 이름부터: '김민수'가 있으면 '민수'보다 먼저 잡힌다
+                self.name_rx = re.compile("|".join(re.escape(n) for n in exact))
+
+    def _ner_spans(self, texts):
+        names = [[] for _ in texts]
+        if self.ner is None:
+            return names
+        lines, owners = [], []
+        for i, t in enumerate(texts):
+            off = 0
+            for ln in t.split("\n"):
+                lines.append(ln), owners.append((i, off))
+                off += len(ln) + 1
+        for (i, off), spans in zip(owners, self.ner.predict(lines)):
+            names[i] += [(s + off, e + off) for s, e in spans]
+        return names
 
     def detect_many(self, texts):
-        names = [[] for _ in texts]
-        if self.ner is not None:
-            lines, owners = [], []
-            for i, t in enumerate(texts):
-                off = 0
-                for ln in t.split("\n"):
-                    lines.append(ln), owners.append((i, off))
-                    off += len(ln) + 1
-            for (i, off), spans in zip(owners, self.ner.predict(lines)):
-                for s, e in spans:
-                    if self.name_filter and is_not_name(texts[i][s + off:e + off]):
-                        self.filtered += 1
-                        continue
-                    names[i].append((s + off, e + off, "PER"))
         out = []
-        for t, nm in zip(texts, names):
+        st = self.stats
+        for t, ner in zip(texts, self._ner_spans(texts)):
             rs = regex_spans(t)
-            keep = [x for x in nm if not any(x[0] < e and s < x[1] for s, e, _ in rs)
-                    and not (self.miss and self.rng.random() < self.miss)]
-            out.append(sorted(rs + keep))
+            hit = lambda s, e, spans: any(s < y and x < e for x, y, *_ in spans)
+            dic = []
+            if self.name_rx:
+                dic = [(m.start(), m.end(), "PER") for m in self.name_rx.finditer(t) if not hit(m.start(), m.end(), rs)]
+            st["dict_spans"] += len(dic)
+            st["dict_spans_found_by_ner"] += sum(hit(s, e, ner) for s, e, _ in dic)
+            keep = []
+            for s, e in ner:
+                st["ner_spans"] += 1
+                x = t[s:e]
+                if hit(s, e, rs) or hit(s, e, dic):
+                    continue
+                if self.names and x in self.names["not_names"]:
+                    st["ner_dropped_not_name"] += 1
+                    continue
+                if self.names and x in self.ambiguous:
+                    st["ner_kept_ambiguous"] += 1
+                elif self.name_filter and is_not_name(x):
+                    self.filtered += 1
+                    st["ner_dropped_filter"] += 1
+                    continue
+                elif self.names:
+                    st["ner_kept_unreviewed"] += 1
+                if self.miss and self.rng.random() < self.miss:
+                    continue
+                keep.append((s, e, "PER"))
+            out.append(sorted(rs + dic + keep))
         return out
 
 
