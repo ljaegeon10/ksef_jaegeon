@@ -169,6 +169,8 @@ def main():
         stats["detector"] = dict(ds)
         # 검수한 사전을 정답으로 볼 때, NER 단독이 사전 이름 등장 위치 중 몇 %를 잡았나 (NER 의 실제 데이터 재현율 근사)
         stats["ner_recall_on_dict_names"] = ds["dict_spans_found_by_ner"] / max(1, ds["dict_spans"])
+        stats["unreviewed_unique"] = len(det.unreviewed)
+        stats["unreviewed_seen_once"] = sum(v == 1 for v in det.unreviewed.values())
     pseudo.save(os.path.join(a.out, "pseudonym_map.json"))
 
     if a.compare_with:  # 기존 제거 데이터의 [NAME] 위치와 비교

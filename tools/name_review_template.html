@@ -87,8 +87,11 @@ function render() {
   shown = C.map((c, i) => i).sort((x, y) => C[y][k] - C[x][k] || C[y].total - C[x].total).filter(i => {
     const l = st.dec[C[i].text]?.l;
     return (f === "all" || (f === "todo" ? !l : l === f)) && (!q || C[i].text.includes(q));
-  }).slice(0, 300);
-  $("list").innerHTML = shown.map(i => rowHtml(C[i], i)).join("") || "<p>해당 후보가 없습니다.</p>";
+  });
+  const n = shown.length; shown = shown.slice(0, 300);
+  const more = n > shown.length ? `<p class="warn">${n}개 중 ${shown.length}개만 표시했습니다. 다 고른 뒤 아래 버튼을 누르면 다음 후보가 나옵니다.</p>` : "";
+  $("list").innerHTML = (shown.map(i => rowHtml(C[i], i)).join("") || "<p>해당 후보가 없습니다.</p>")
+    + more + (n > shown.length ? `<p><button onclick="render();scrollTo(0,0)">다음 후보 보기</button></p>` : "");
   focus = 0; mark(); stats();
 }
 function mark() { document.querySelectorAll(".row").forEach((r, n) => r.classList.toggle("focus", n === focus)); }
