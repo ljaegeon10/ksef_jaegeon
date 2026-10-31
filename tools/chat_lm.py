@@ -94,6 +94,7 @@ def main():
     ap.add_argument("--epoch", type=int, default=None, help="모델 시점 (기본: 저장된 것 중 가장 이른 시점)")
     ap.add_argument("--no-base", action="store_true", help="학습 전 기본 모델 비교 빼기")
     ap.add_argument("--web", action="store_true", help="gradio 웹 화면 (이 PC 의 브라우저에서만 열림)")
+    ap.add_argument("--port", type=int, default=7860, help="웹 화면 포트 (두 화면을 같이 띄울 때 다르게)")
     ap.add_argument("--device", default=None)
     a = ap.parse_args()
     device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
@@ -118,7 +119,7 @@ def main():
             go = lambda t, m: [v for v in (run(t, sample=m.startswith("자연"), rep=1.3 if m.startswith("자연") else 1.0)).values()]
             btn.click(go, [inp, mode], outs)
             inp.submit(go, [inp, mode], outs)
-        ui.launch(server_name="127.0.0.1", share=False)
+        ui.launch(server_name="127.0.0.1", server_port=a.port, share=False)
         return
 
     def show(t):
