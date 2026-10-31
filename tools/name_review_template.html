@@ -40,13 +40,14 @@ textarea{width:100%;min-height:60px;background:var(--card);border:1px solid var(
   <h1>이름 사전 검수</h1>
   <span class="prog" id="prog"></span>
   <select id="flt"><option value="todo">미검수</option><option value="all">전체</option><option value="name">이름</option><option value="amb">애매</option><option value="not">아님</option></select>
+  <select id="sort"><option value="ner_hits">NER 탐지 많은 순</option><option value="total">등장 많은 순</option></select>
   <input type="search" id="q" placeholder="찾기">
   <button id="bulk" title="채팅체 필터가 이름이 아니라고 본 미검수 후보를 모두 '아님'으로">필터 추천 일괄 '아님'</button>
   <button id="save"><b>저장 (names.json)</b></button>
   <label><button id="loadb">불러오기</button><input type="file" id="load" accept=".json" hidden></label>
 </header>
 <main>
-  <p class="help">많이 나온 후보부터 정렬. <b>이름</b>=어디에 나오든 지움 · <b>애매</b>=일반 단어로도 쓰임('지연', '하늘'), NER 이 이름이라고 할 때만 지움 · <b>아님</b>=지우지 않음.
+  <p class="help"><b>목표: 위쪽 '남은 자리'를 0에 가깝게</b> (NER 이 잡은 자리 중 검수 안 된 곳 = 사람 확인 없이 NER 판단대로 지워지는 곳). 기본은 NER 이 많이 잡은 후보부터 정렬. <b>이름</b>=어디에 나오든 지움 · <b>애매</b>=일반 단어로도 쓰임('지연', '하늘'), NER 이 이름이라고 할 때만 지움 · <b>아님</b>=지우지 않음.
   초록 예시=NER 이 잡은 자리, 노랑 예시=NER 이 안 잡은 자리 (노랑이 일반 단어면 '애매'). 이름에 조사가 붙어 있으면 입력칸에서 고친 뒤 '이름'.
   단축키: j/k 이동, 1 이름, 2 애매, 3 아님. 진행 상황은 이 브라우저에 자동 저장되지만, 끝나면 꼭 <b>저장</b>을 눌러 names.json 을 받으세요.
   이 파일과 names.json 에는 실제 이름과 대화가 들어 있습니다. PC 에서만 보고 어디에도 올리지 마세요.</p>
@@ -76,13 +77,14 @@ function rowHtml(c, i) {
     <div>${c.ex_hit.map(e => ex(e, "h")).join("")}${c.ex_miss.map(e => ex(e, "m")).join("")}</div></div>`;
 }
 function stats() {
-  const done = C.filter(c => st.dec[c.text]?.l).length, occ = C.reduce((a, c) => a + c.total, 0);
-  const cov = C.filter(c => st.dec[c.text]?.l).reduce((a, c) => a + c.total, 0);
-  $("prog").textContent = `검수 ${done} / ${C.length} 후보 · 등장 횟수 기준 ${(100 * cov / Math.max(1, occ)).toFixed(0)}%`;
+  const rev = C.filter(c => st.dec[c.text]?.l), sum = (xs, k) => xs.reduce((a, c) => a + c[k], 0);
+  const left = sum(C, "ner_hits") - sum(rev, "ner_hits");
+  $("prog").textContent = `검수 ${rev.length} / ${C.length} 후보 · NER 탐지 자리 기준 ${(100 * sum(rev, "ner_hits") / Math.max(1, sum(C, "ner_hits"))).toFixed(1)}% (남은 자리 ${left})`;
 }
 function render() {
   const f = $("flt").value, q = $("q").value.trim();
-  shown = C.map((c, i) => i).filter(i => {
+  const k = $("sort").value;
+  shown = C.map((c, i) => i).sort((x, y) => C[y][k] - C[x][k] || C[y].total - C[x].total).filter(i => {
     const l = st.dec[C[i].text]?.l;
     return (f === "all" || (f === "todo" ? !l : l === f)) && (!q || C[i].text.includes(q));
   }).slice(0, 300);
@@ -117,7 +119,7 @@ document.addEventListener("keydown", e => {
   const l = {"1": "name", "2": "amb", "3": "not"}[e.key];
   if (l && rows[focus]) { setLabel(+rows[focus].dataset.i, l); const n = document.querySelectorAll(".row"); if (focus < n.length - 1) { focus++; mark(); n[focus].scrollIntoView({block: "center"}); } }
 });
-$("flt").onchange = render; $("q").oninput = render;
+$("flt").onchange = render; $("q").oninput = render; $("sort").onchange = render;
 $("manual").value = st.manual || ""; $("manual").oninput = e => { st.manual = e.target.value; persist(); };
 $("bulk").onclick = () => { let n = 0; C.forEach(c => { if (c.filter && !st.dec[c.text]?.l) { st.dec[c.text] = {l: "not"}; n++; } }); persist(); render(); alert(`${n}개를 '아님'으로 표시했습니다.`); };
 $("save").onclick = () => {
