@@ -33,14 +33,28 @@ def snippet(line, s, e):
     return {"pre": ("…" if a else "") + line[a:s], "hit": line[s:e], "post": line[e:b] + ("…" if b < len(line) else "")}
 
 
+def write_html(out, meta, cands):
+    tpl = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "name_review_template.html"), encoding="utf-8").read()
+    data = json.dumps({"meta": meta, "candidates": cands}, ensure_ascii=False).replace("</", "<\\/")
+    open(os.path.join(out, "name_review.html"), "w", encoding="utf-8").write(tpl.replace("/*__DATA__*/null", data))
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--src", required=True, help="오리지널 폴더가 들어 있는 상위 폴더 (정리본)")
-    ap.add_argument("--ner", required=True, help="NER 모델 폴더/허브 id, 쉼표로 여러 개 (많을수록 후보를 덜 놓침)")
+    ap.add_argument("--src", help="오리지널 폴더가 들어 있는 상위 폴더 (정리본)")
+    ap.add_argument("--ner", help="NER 모델 폴더/허브 id, 쉼표로 여러 개 (많을수록 후보를 덜 놓침)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--ps-bias", type=float, default=0.0)
     ap.add_argument("--device", default=None)
+    ap.add_argument("--html-only", action="store_true", help="NER 없이 <out>/candidates.json 으로 검수 html 만 다시 만든다")
     a = ap.parse_args()
+    if a.html_only:
+        d = json.load(open(os.path.join(a.out, "candidates.json"), encoding="utf-8"))
+        write_html(a.out, d["meta"], d["candidates"])
+        print(f"저장: {a.out}/name_review.html (검수 진행 상황은 브라우저에 남아 있음, 없으면 '불러오기'로 names.json)")
+        return
+    if not (a.src and a.ner):
+        ap.error("--src 와 --ner 가 필요합니다")
 
     import torch
     from pipeline.ner import HFTagger
@@ -87,9 +101,7 @@ def main():
     meta = {"src": os.path.abspath(a.src), "models": models, "lines": len(lines), "candidates": len(cands)}
     json.dump({"meta": meta, "candidates": cands}, open(os.path.join(a.out, "candidates.json"), "w", encoding="utf-8"),
               ensure_ascii=False)
-    tpl = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "name_review_template.html"), encoding="utf-8").read()
-    data = json.dumps({"meta": meta, "candidates": cands}, ensure_ascii=False).replace("</", "<\\/")
-    open(os.path.join(a.out, "name_review.html"), "w", encoding="utf-8").write(tpl.replace("/*__DATA__*/null", data))
+    write_html(a.out, meta, cands)
     occ = sum(c["total"] for c in cands)
     top = sum(c["total"] for c in cands[:200])
     print(f"후보 {len(cands)}개 (전체 {len(lines)}줄). 상위 200개가 후보 등장 횟수의 {top / max(1, occ) * 100:.0f}% 를 차지")
