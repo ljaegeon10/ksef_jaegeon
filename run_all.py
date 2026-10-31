@@ -160,10 +160,15 @@ def run_experiments(cfg, paths, out, device, log, profile, ner_m, det, n_train, 
             for ds in cfg.get("datasets", "ABC"):
                 rp = os.path.join(out, "runs", f"{mcfg['id']}_{ds}_{seed}.json")
                 md = os.path.join(out, "models", f"{mcfg['id']}_{ds}_{seed}") if cfg.get("save_models") else None
-                if os.path.exists(rp) and not (md and not os.path.exists(os.path.join(md, "ksef_lm.json"))):
+                ue = cfg["lm"].get("utility_epoch")
+                need = [md] + ([f"{md}_e{ue}"] if ue else []) if md else []
+                if os.path.exists(rp) and all(os.path.exists(os.path.join(d, "ksef_lm.json")) for d in need):
                     continue  # 결과가 있으면 건너뜀 (--save-models 인데 모델이 없으면 다시 학습해 저장)
                 log(f"[run] model={mcfg['id']} dataset={ds} seed={seed}")
                 m = lm.run_one(mcfg, ds, seed, paths, cfg["lm"], device, log, save_dir=md)
+                if os.path.exists(rp):  # 모델만 저장하려고 다시 학습한 경우: 처음 측정한 결과를 그대로 둔다
+                    log("  기존 결과 파일은 그대로 두고 모델만 저장했습니다")
+                    continue
                 json.dump(m, open(rp, "w"), indent=1)
                 log(f"  -> PPL(원본)={m['ppl_on_original']:.2f} PII추출={m['pii_extraction']:.2f}% ({m['seconds']:.0f}s)")
 

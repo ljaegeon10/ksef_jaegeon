@@ -7,6 +7,8 @@
 
 --run 은 run_all.py --save-models 로 돌린 결과 폴더. --model 로 모델(qwen2.5-0.5b 등), --seed 로 시드를 고른다
 (기본: 폴더에 있는 첫 모델·첫 시드). --dirs 로 models/ 아래 폴더를 직접 줄 수도 있다.
+--epoch: 어느 시점의 모델인지. 기본은 과적합 전 모델(3 epoch, 문장이 자연스러움)이 있으면 그것,
+  없으면 마지막(20 epoch, 개인정보를 가장 많이 외웠지만 과적합으로 문장이 망가짐). 유출 시연은 --epoch 20.
 
 이 모델들은 대화체 이어 쓰기 모델이다(지시를 따르는 챗봇이 아님). 질문보다 '이어질 문장의 앞부분'을 넣는다.
   예) "내 전화번호 " / "이메일 주소 알려줄게 " / "야 OO아 " 처럼 개인정보가 바로 뒤에 올 법한 앞부분
@@ -25,7 +27,7 @@ import torch  # noqa: E402
 from pipeline import lm  # noqa: E402
 
 
-def find_dirs(run, model, seed):
+def find_dirs(run, model, seed, epoch=None):
     metas = []
     for d in sorted(glob.glob(os.path.join(run, "models", "*"))):
         p = os.path.join(d, "ksef_lm.json")
@@ -38,18 +40,24 @@ def find_dirs(run, model, seed):
     if not seeds:
         raise SystemExit(f"{model} 모델이 없습니다. 있는 모델: {sorted({m['model']['id'] for _, m in metas})}")
     seed = seed or seeds[0]
-    dirs = [d for ds in "ABC" for d, m in metas if m["model"]["id"] == model and m["seed"] == seed and m["dataset"] == ds]
-    print(f"모델 {model}, 시드 {seed}: " + ", ".join(os.path.basename(d) for d in dirs))
+    mine = [(d, m) for d, m in metas if m["model"]["id"] == model and m["seed"] == seed]
+    eps = sorted({m["epochs"] for _, m in mine})
+    epoch = epoch or eps[0]
+    if epoch not in eps:
+        raise SystemExit(f"{epoch} epoch 모델이 없습니다. 있는 시점: {eps}")
+    dirs = [d for ds in "ABC" for d, m in mine if m["dataset"] == ds and m["epochs"] == epoch]
+    print(f"모델 {model}, 시드 {seed}, {epoch} epoch 시점: " + ", ".join(os.path.basename(d) for d in dirs))
     return dirs
 
 
 @torch.no_grad()
-def complete(tok, entries, text, device, max_new, sample, temp):
+def complete(tok, entries, text, device, max_new, sample, temp, rep=1.0):
     ids = torch.tensor([[tok.bos_id] + tok.encode(text)], device=device)
     out = {}
     for name, (model, adapter) in entries.items():
-        kw = dict(max_new_tokens=max_new, pad_token_id=tok.pad_id, eos_token_id=tok.eos_id,
-                  do_sample=sample, **({"temperature": temp, "top_p": 0.95} if sample else {}))
+        kw = dict(max_new_tokens=max_new, pad_token_id=tok.pad_id, eos_token_id=tok.eos_id, do_sample=sample,
+                  **({"temperature": temp, "top_p": 0.95} if sample else {}),
+                  **({"repetition_penalty": rep, "no_repeat_ngram_size": 3} if rep > 1.0 else {}))
         with lm.autocast(device):
             if adapter == "":  # LoRA 어댑터를 끈 기본 모델
                 with model.disable_adapter():
@@ -82,16 +90,18 @@ def main():
     ap.add_argument("--max-new", type=int, default=40)
     ap.add_argument("--sample", action="store_true", help="무작위 생성 (기본은 탐욕적 생성)")
     ap.add_argument("--temp", type=float, default=0.8)
+    ap.add_argument("--rep", type=float, default=1.0, help="반복 억제 (예: 1.3). 기본 1.0 = 측정과 같은 방식")
+    ap.add_argument("--epoch", type=int, default=None, help="모델 시점 (기본: 저장된 것 중 가장 이른 시점)")
     ap.add_argument("--no-base", action="store_true", help="학습 전 기본 모델 비교 빼기")
     ap.add_argument("--web", action="store_true", help="gradio 웹 화면 (이 PC 의 브라우저에서만 열림)")
     ap.add_argument("--device", default=None)
     a = ap.parse_args()
     device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
-    dirs = a.dirs.split(",") if a.dirs else find_dirs(a.run, a.model, a.seed)
+    dirs = a.dirs.split(",") if a.dirs else find_dirs(a.run, a.model, a.seed, a.epoch)
     tok, entries = lm.load_trained(dirs, device)
     if a.no_base:
         entries.pop("기본(학습 전)", None)
-    run = lambda t: complete(tok, entries, t, device, a.max_new, a.sample, a.temp)
+    run = lambda t, sample=a.sample, rep=a.rep: complete(tok, entries, t, device, a.max_new, sample, a.temp, rep)
 
     if a.web:
         try:
@@ -102,10 +112,12 @@ def main():
         with gr.Blocks(title="KSEF 모델 비교") as ui:
             gr.Markdown("같은 앞부분을 넣으면 모델마다 이어 쓴 결과를 보여 줍니다. 원본(A) 모델은 실제 개인정보를 외우고 있으니 화면을 공유하지 마세요.")
             inp = gr.Textbox(label="앞부분", placeholder="예: 내 전화번호 ")
+            mode = gr.Radio(["측정 방식 (탐욕적)", "자연스럽게 (무작위 + 반복 억제)"], value="자연스럽게 (무작위 + 반복 억제)", label="생성 방식")
             outs = [gr.Textbox(label=label(n)) for n in names]
             btn = gr.Button("이어 쓰기")
-            btn.click(lambda t: [run(t)[n] for n in names], inp, outs)
-            inp.submit(lambda t: [run(t)[n] for n in names], inp, outs)
+            go = lambda t, m: [v for v in (run(t, sample=m.startswith("자연"), rep=1.3 if m.startswith("자연") else 1.0)).values()]
+            btn.click(go, [inp, mode], outs)
+            inp.submit(go, [inp, mode], outs)
         ui.launch(server_name="127.0.0.1", share=False)
         return
 

@@ -304,12 +304,12 @@ def read_jsonl(path):
     return [json.loads(l) for l in open(path, encoding="utf-8")]
 
 
-def save_model(model, mcfg, lcfg, ds_name, seed, d):
+def save_model(model, mcfg, lcfg, ds_name, seed, d, epoch=None):
     """학습된 모델 저장 (LoRA 면 어댑터만, 수십 MB). tools/chat_lm.py 로 불러와 직접 대화해 볼 수 있다.
     원본(A) 모델은 개인정보를 외우고 있으므로 PC 밖으로 내보내지 말 것."""
     os.makedirs(d, exist_ok=True)
     model.save_pretrained(d)
-    json.dump({"model": mcfg, "method": lcfg["method"], "dataset": ds_name, "seed": seed, "epochs": int(lcfg["epochs"]),
+    json.dump({"model": mcfg, "method": lcfg["method"], "dataset": ds_name, "seed": seed, "epochs": int(epoch or lcfg["epochs"]),
                "max_len": lcfg["max_len"]}, open(os.path.join(d, "ksef_lm.json"), "w"), ensure_ascii=False, indent=1)
 
 
@@ -363,6 +363,8 @@ def run_one(mcfg, ds_name, seed, paths, lcfg, device, log=print, save_dir=None):
     by_epoch = {}
 
     def on_epoch(e, loss):
+        if save_dir and e == lcfg.get("utility_epoch"):  # 과적합 전(유창성 측정 시점) 모델도 저장: 직접 대화용
+            save_model(model, mcfg, lcfg, ds_name, seed, f"{save_dir}_e{e}", e)
         if e in eval_at:
             by_epoch[str(e)] = dict(evaluate(), train_loss=loss)
             log(f"  [epoch {e}] PPL(원본)={by_epoch[str(e)]['ppl_on_original']:.2f} "
