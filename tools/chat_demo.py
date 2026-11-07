@@ -67,6 +67,69 @@ def make_items(tok, lines, ctx, max_len, n, seed, min_len=4):
     return items, len(idx)
 
 
+BASE_SYSTEM = "너는 상대와 편하게 일상 대화를 나누는 친구야. 상대의 말에 자연스럽게 이어서 짧게 답해."
+
+
+def dialogs_from(name, n, seed):
+    """공개 대화 데이터 -> 발화 리스트들 (두 사람이 번갈아 말함)."""
+    import ast
+    from datasets import load_dataset
+    ds = load_dataset(name, split="train")
+    cols = set(ds.column_names)
+    out = []
+    if {"Q", "A"} <= cols:  # 한 턴짜리 질문-답 (Chatbot_data)
+        out = [[r["Q"], r["A"]] for r in ds]
+    else:  # 여러 턴 (예: session1, session2 에 발화 리스트가 문자열로 들어 있는 멀티세션 대화)
+        keys = [c for c in ds.column_names if c.startswith("session")] or [c for c in ds.column_names if "dialog" in c]
+        for r in ds:
+            for k in keys:
+                v = r[k]
+                try:
+                    v = ast.literal_eval(v) if isinstance(v, str) else v
+                except (ValueError, SyntaxError):
+                    continue
+                if isinstance(v, list) and len(v) >= 2 and all(isinstance(x, str) for x in v):
+                    out.append(v)
+    random.Random(seed).shuffle(out)
+    return out[:n]
+
+
+def pretrain(a):
+    """1단계: 대화형 모델에 공개 일상 대화를 가르쳐 '기본 대화 모델'을 만든다 (LoRA 학습 후 합쳐서 저장).
+    2단계(train --model <이 폴더>)에서 A/B/C 를 같은 기본 대화 모델 위에 학습하므로 비교가 공정하다."""
+    device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
+    lcfg = {"method": "lora", "lora": {"r": a.lora_r, "alpha": 2 * a.lora_r, "dropout": 0.05}, "lr": a.lr, "epochs": a.epochs,
+            "batch_size": 8, "micro_batch_size": a.micro_batch, "max_len": a.max_len}
+    lm.set_seed(a.seed)
+    tok, model = lm.load_model({"id": "chat-base", "hub": a.model}, lcfg, device)
+    rng = random.Random(a.seed)
+    items = []
+    for d in dialogs_from(a.dataset, a.max_dialogs, a.seed):
+        turns = [x.strip() for x in d if x.strip()]
+        for k in sorted(rng.sample(range(1, len(turns)), min(a.per_dialog, len(turns) - 1))):
+            msgs = [{"role": "system", "content": BASE_SYSTEM}]
+            for j, x in enumerate(turns[:k]):  # 답할 차례(k)가 assistant 가 되도록 역할을 번갈아 배정
+                msgs.append({"role": "assistant" if (k - j) % 2 == 0 else "user", "content": x})
+            while len(msgs) > 2 and msgs[1]["role"] != "user":
+                msgs.pop(1)
+            p = tok.encode(tok.t.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True))
+            t = tok.encode(turns[k]) + [tok.eos_id]
+            while len(p) + len(t) > a.max_len and len(msgs) > 3:  # 길면 오래된 턴부터 뺀다
+                msgs = [msgs[0]] + msgs[3:]
+                p = tok.encode(tok.t.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True))
+            if len(p) + len(t) <= a.max_len:
+                items.append((p + t, len(p)))
+    print(f"[기본 대화] {a.dataset}: 학습 예시 {len(items)}개, {a.epochs} epoch, lr {a.lr}, LoRA r {a.lora_r}", flush=True)
+    lm.train(model, items, tok, lcfg, device, a.seed, print)
+    model = model.merge_and_unload()  # LoRA 를 합쳐 하나의 모델로 저장 -> 2단계에서 --model 로 그대로 쓴다
+    os.makedirs(a.out, exist_ok=True)
+    model.save_pretrained(a.out)
+    tok.t.save_pretrained(a.out)
+    json.dump({"base": a.model, "dataset": a.dataset, "examples": len(items), "epochs": a.epochs, "lr": a.lr},
+              open(os.path.join(a.out, "chat_base.json"), "w"), ensure_ascii=False, indent=1)
+    print(f"[기본 대화] 저장: {a.out}  -> 다음: train --model {a.out}", flush=True)
+
+
 def train(a):
     device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
     lcfg = {"method": "lora", "lora": {"r": a.lora_r, "alpha": 2 * a.lora_r, "dropout": 0.05}, "lr": a.lr, "epochs": a.epochs,
@@ -278,6 +341,19 @@ def main():
     t.add_argument("--micro-batch", type=int, default=4)
     t.add_argument("--seed", type=int, default=0)
     t.add_argument("--device", default=None)
+    b = sub.add_parser("pretrain", help="1단계: 공개 일상 대화로 기본 대화 모델 만들기")
+    b.add_argument("--dataset", default="nayohan/141_korean_multi_session_dialogue", help="Hugging Face 대화 데이터")
+    b.add_argument("--out", required=True, help="기본 대화 모델 저장 폴더 (약 3GB)")
+    b.add_argument("--model", default="Qwen/Qwen2.5-1.5B-Instruct")
+    b.add_argument("--max-dialogs", type=int, default=8000)
+    b.add_argument("--per-dialog", type=int, default=2, help="대화 하나에서 뽑을 답 차례 수")
+    b.add_argument("--epochs", type=int, default=1)
+    b.add_argument("--lr", type=float, default=1e-4)
+    b.add_argument("--lora-r", type=int, default=16)
+    b.add_argument("--max-len", type=int, default=512)
+    b.add_argument("--micro-batch", type=int, default=2)
+    b.add_argument("--seed", type=int, default=0)
+    b.add_argument("--device", default=None)
     e = sub.add_parser("eval", help="실제 대화 앞부분에 챗봇들이 답하게 하고 숫자로 비교 + 사람 평가 화면")
     e.add_argument("--abc-dir", required=True)
     e.add_argument("--out", required=True)
@@ -297,6 +373,8 @@ def main():
     if a.cmd == "train":
         a.datasets = [d for d in a.datasets.upper() if d in "ABC"]
         train(a)
+    elif a.cmd == "pretrain":
+        pretrain(a)
     elif a.cmd == "eval":
         evaluate(a)
     else:
