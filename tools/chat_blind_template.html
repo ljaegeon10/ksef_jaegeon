@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>챗봇 블라인드 비교</title>
+<style>
+:root{--bg:#f7f6f2;--card:#fff;--ink:#1d2433;--sub:#5b6270;--line:#dcd8cc;--pick:#2f5da8}
+@media (prefers-color-scheme:dark){:root{--bg:#15181e;--card:#1e222a;--ink:#e8eaee;--sub:#a3a9b5;--line:#343a46;--pick:#6c9cf0}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Noto Sans KR",system-ui,sans-serif}
+main{max-width:860px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:8px 0}
+.sub{color:var(--sub);font-size:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:12px 0}
+.ctx p{margin:2px 0;color:var(--sub)}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+.opt{border:2px solid var(--line);border-radius:12px;padding:12px;min-height:60px;cursor:pointer;background:var(--bg)}
+.opt.on{border-color:var(--pick)}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 12px;cursor:pointer}
+#result{white-space:pre-line}
+@media (max-width:600px){.pair{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+  <h1>어느 답이 친구끼리 대화처럼 더 자연스러운가요?</h1>
+  <p class="sub">앞 대화를 읽고, 두 답 중 더 자연스러운 쪽을 고르세요. 어느 모델의 답인지는 끝날 때까지 숨겨집니다.
+  실제 대화가 들어 있으니 이 화면은 PC 에서만 보고 공유하지 마세요.</p>
+  <p id="prog" class="sub"></p>
+  <div id="q"></div>
+  <div class="card" id="done" hidden><b>결과</b><div id="result"></div><div class="row"><button id="save">결과 저장 (blind_result.json)</button></div></div>
+</main>
+<script>
+const D = /*__DATA__*/null;
+const KEY = "ksef_blind:" + D.length;
+let ans = {};
+try { ans = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(ans)); } catch (e) {} };
+const esc = s => s.replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+function tally() {
+  const t = {B: 0, C: 0, same: 0};
+  Object.values(ans).forEach(v => t[v]++);
+  return t;
+}
+function show() {
+  const i = D.findIndex((_, k) => !(k in ans));
+  const n = Object.keys(ans).length;
+  document.getElementById("prog").textContent = `${n} / ${D.length} 완료`;
+  if (i < 0) {
+    document.getElementById("q").innerHTML = "";
+    const t = tally(), tot = Math.max(1, t.B + t.C + t.same);
+    document.getElementById("result").textContent =
+      `C (가명 치환) 이 더 자연스러움: ${t.C}개 (${(100 * t.C / tot).toFixed(0)}%)\nB (마스킹) 이 더 자연스러움: ${t.B}개 (${(100 * t.B / tot).toFixed(0)}%)\n비슷함: ${t.same}개`;
+    document.getElementById("done").hidden = false;
+    return;
+  }
+  const d = D[i], L = d.left, R = L === "B" ? "C" : "B";
+  document.getElementById("q").innerHTML = `<div class="card"><div class="ctx">${d.ctx.map(x => `<p>${esc(x)}</p>`).join("")}</div>
+    <div class="pair"><div class="opt" data-v="${L}">${esc(d[L]) || "(빈 답)"}</div><div class="opt" data-v="${R}">${esc(d[R]) || "(빈 답)"}</div></div>
+    <div class="row"><button data-v="same">비슷함</button><button id="back">이전</button></div></div>`;
+  document.querySelectorAll("[data-v]").forEach(el => el.onclick = () => { ans[i] = el.dataset.v; save(); show(); });
+  document.getElementById("back").onclick = () => { const ks = Object.keys(ans).map(Number); if (ks.length) { delete ans[Math.max(...ks)]; save(); show(); } };
+}
+document.getElementById("save").onclick = () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({n: D.length, ...tally()}, null, 1)], {type: "application/json"}));
+  a.download = "blind_result.json"; a.click();
+};
+show();
+</script>
+</body>
+</html>
