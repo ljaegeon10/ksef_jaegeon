@@ -16,6 +16,7 @@ import argparse
 import json
 import os
 import random
+import re
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -35,22 +36,38 @@ def prompt_ids(tok, history):
     return tok.encode(tok.t.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True))
 
 
-def make_items(tok, lines, ctx, max_len, n, seed):
+JAMO = re.compile(r"[ㄱ-ㆎ]")
+TAG = re.compile(r"\[[A-Z]+\]")
+
+
+def good_reply(t, min_len):
+    """답으로 배울 만한 줄: 너무 짧거나(ㅇㅇ, ㅋㅋ) 자모·태그뿐인 줄은 뺀다. 이런 줄이 많으면 챗봇이 의미 없는 말만 한다."""
+    t = t.strip()
+    core = TAG.sub("", t)
+    syl = len(re.findall(r"[가-힣]", core))
+    return len(t) >= min_len and syl >= 2 and len(JAMO.findall(core)) <= syl
+
+
+def make_items(tok, lines, ctx, max_len, n, seed, min_len=4):
     rng = random.Random(seed)
-    idx = [i for i in range(1, len(lines)) if len(lines[i].strip()) >= 2]
+    idx = [i for i in range(1, len(lines)) if good_reply(lines[i], min_len)]
     rng.shuffle(idx)
     items = []
     for i in idx[:n]:
-        p = prompt_ids(tok, lines[max(0, i - ctx):i])
-        t = tok.encode(lines[i]) + [tok.eos_id]
-        p = p[-(max_len - len(t)):] if len(p) + len(t) > max_len else p
-        items.append((p + t, len(p)))
-    return items
+        t = tok.encode(lines[i].strip()) + [tok.eos_id]
+        hist = [x for x in lines[max(0, i - ctx):i] if x.strip()]
+        p = prompt_ids(tok, hist)
+        while len(p) + len(t) > max_len and len(hist) > 1:  # 길면 앞 대화를 줄인다 (시스템 문구는 자르지 않음)
+            hist = hist[1:]
+            p = prompt_ids(tok, hist)
+        if len(p) + len(t) <= max_len:
+            items.append((p + t, len(p)))
+    return items, len(idx)
 
 
 def train(a):
     device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
-    lcfg = {"method": "lora", "lora": {"r": 16, "alpha": 32, "dropout": 0.05}, "lr": a.lr, "epochs": a.epochs,
+    lcfg = {"method": "lora", "lora": {"r": a.lora_r, "alpha": 2 * a.lora_r, "dropout": 0.05}, "lr": a.lr, "epochs": a.epochs,
             "batch_size": 8, "micro_batch_size": a.micro_batch, "max_len": a.max_len}
     mcfg = {"id": "chat-demo", "hub": a.model}
     for ds in a.datasets:
@@ -61,11 +78,13 @@ def train(a):
         lines = read(os.path.join(find_dir(a.abc_dir, NAMES[ds]), "train.jsonl"))
         lm.set_seed(a.seed)
         tok, model = lm.load_model(mcfg, lcfg, device)
-        items = make_items(tok, lines, a.ctx, a.max_len, a.max_samples, a.seed)
-        print(f"[{ds}] 학습 예시 {len(items)}개, {a.epochs} epoch ({a.model})", flush=True)
+        items, usable = make_items(tok, lines, a.ctx, a.max_len, a.max_samples, a.seed, a.min_len)
+        print(f"[{ds}] 답으로 쓸 만한 줄 {usable}개 중 학습 예시 {len(items)}개, {a.epochs} epoch, lr {a.lr}, LoRA r {a.lora_r} ({a.model})",
+              flush=True)
         lm.train(model, items, tok, lcfg, device, a.seed, print)
         lm.save_model(model, mcfg, lcfg, ds, a.seed, d)
-        json.dump({"system": SYSTEM, "ctx": a.ctx}, open(os.path.join(d, "chat_demo.json"), "w"), ensure_ascii=False)
+        json.dump({"system": SYSTEM, "ctx": a.ctx, "epochs": a.epochs, "lr": a.lr, "lora_r": a.lora_r, "min_len": a.min_len,
+                   "examples": len(items)}, open(os.path.join(d, "chat_demo.json"), "w"), ensure_ascii=False)
         print(f"[{ds}] 저장: {d}", flush=True)
         del model
         if device.startswith("cuda"):
@@ -77,7 +96,7 @@ def reply(tok, entries, history, device, max_new, temp):
     ids = torch.tensor([prompt_ids(tok, history)], device=device)
     out = {}
     for name, (model, adapter) in entries.items():
-        kw = dict(max_new_tokens=max_new, do_sample=True, temperature=temp, top_p=0.9, repetition_penalty=1.15,
+        kw = dict(max_new_tokens=max_new, do_sample=True, temperature=temp, top_p=0.9, repetition_penalty=1.1,
                   pad_token_id=tok.pad_id, eos_token_id=tok.eos_id)
         with lm.autocast(device):
             if adapter == "":
@@ -154,8 +173,10 @@ def main():
     t.add_argument("--out", required=True, help="모델 저장 폴더 (저장소 밖)")
     t.add_argument("--model", default="Qwen/Qwen2.5-1.5B-Instruct")
     t.add_argument("--datasets", default="ABC")
-    t.add_argument("--epochs", type=int, default=2)
-    t.add_argument("--lr", type=float, default=2e-4)
+    t.add_argument("--epochs", type=int, default=1, help="많을수록 카톡 말투를 강하게 따라 하지만 대화 능력을 잃기 쉽다")
+    t.add_argument("--lr", type=float, default=5e-5, help="낮을수록 원래 대화형 모델의 능력을 덜 잃는다")
+    t.add_argument("--lora-r", type=int, default=8)
+    t.add_argument("--min-len", type=int, default=4, help="답으로 배울 줄의 최소 글자 수")
     t.add_argument("--ctx", type=int, default=6, help="앞 메시지 몇 줄을 보고 답할지")
     t.add_argument("--max-samples", type=int, default=6000, help="데이터셋당 학습 예시 수")
     t.add_argument("--max-len", type=int, default=256)
@@ -166,7 +187,7 @@ def main():
     c.add_argument("--out", required=True)
     c.add_argument("--cli", action="store_true", help="브라우저 대신 터미널")
     c.add_argument("--max-new", type=int, default=60)
-    c.add_argument("--temp", type=float, default=0.8)
+    c.add_argument("--temp", type=float, default=0.7)
     c.add_argument("--port", type=int, default=7862)
     c.add_argument("--device", default=None)
     a = ap.parse_args()
