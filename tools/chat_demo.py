@@ -274,6 +274,47 @@ def evaluate(a):
     print(f"\n저장: {a.out}/eval.json, {a.out}/blind.html (B·C 답을 이름표 없이 보여 주는 사람 평가 화면. PC 에서만 열 것)")
 
 
+def talk(a):
+    """1단계로 만든 기본 대화 모델(또는 아무 대화형 모델)과 직접 대화해 본다. 개인정보가 없는 모델이라 출력해도 안전하다."""
+    from transformers import AutoModelForCausalLM
+    device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
+    tok = lm.HFTok(a.model)
+    model = AutoModelForCausalLM.from_pretrained(a.model, dtype=torch.bfloat16 if lm.use_bf16(device) else torch.float32)
+    model.to(device).eval()
+
+    def say(history):
+        msgs = [{"role": "system", "content": a.system}] + [{"role": r, "content": t} for r, t in history]
+        ids = torch.tensor([tok.encode(tok.t.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True))], device=device)
+        with torch.no_grad(), lm.autocast(device):
+            g = model.generate(input_ids=ids, max_new_tokens=a.max_new, do_sample=True, temperature=a.temp, top_p=0.9,
+                               repetition_penalty=1.1, pad_token_id=tok.pad_id, eos_token_id=tok.eos_id)
+        row = g[0, ids.shape[1]:].tolist()
+        row = row[:row.index(tok.eos_id)] if tok.eos_id in row else row
+        return tok.decode(row).strip()
+
+    if a.text:  # 정해진 문장들을 각각 새 대화로 보내 본다
+        for t in a.text:
+            print(f"나> {t}\n  모델> {say([('user', t)])}")
+        return
+    history = []
+    print("메시지를 입력하세요 (/reset 대화 초기화, 빈 줄이나 /q 종료).")
+    while True:
+        try:
+            t = input("나> ").strip()
+        except EOFError:
+            break
+        if not t or t == "/q":
+            break
+        if t == "/reset":
+            history = []
+            continue
+        history.append(("user", t))
+        r = say(history)
+        history.append(("assistant", r))
+        history = history[-8:]
+        print(f"  모델> {r}")
+
+
 def chat(a):
     device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
     tok, entries, ctx = load_bots(a, device)
@@ -362,6 +403,13 @@ def main():
     e.add_argument("--temp", type=float, default=0.7)
     e.add_argument("--seed", type=int, default=0)
     e.add_argument("--device", default=None)
+    k = sub.add_parser("talk", help="기본 대화 모델과 직접 대화 (1단계 결과 확인용)")
+    k.add_argument("--model", required=True, help="pretrain 으로 만든 폴더 (또는 허브 id)")
+    k.add_argument("--text", nargs="*", default=None, help="이 문장들을 각각 보내 보고 끝냄 (없으면 대화형)")
+    k.add_argument("--system", default=BASE_SYSTEM)
+    k.add_argument("--max-new", type=int, default=60)
+    k.add_argument("--temp", type=float, default=0.7)
+    k.add_argument("--device", default=None)
     c = sub.add_parser("chat")
     c.add_argument("--out", required=True)
     c.add_argument("--cli", action="store_true", help="브라우저 대신 터미널")
@@ -375,6 +423,8 @@ def main():
         train(a)
     elif a.cmd == "pretrain":
         pretrain(a)
+    elif a.cmd == "talk":
+        talk(a)
     elif a.cmd == "eval":
         evaluate(a)
     else:
