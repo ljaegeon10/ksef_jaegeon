@@ -7,6 +7,7 @@
   python tools/chat_demo.py train --abc-dir C:\\ksef_data\\ksef_v5 --out C:\\ksef_data\\chat_demo
   python tools/chat_demo.py chat --out C:\\ksef_data\\chat_demo            # 브라우저 (pip install gradio, 이 PC 에서만)
   python tools/chat_demo.py chat --out C:\\ksef_data\\chat_demo --cli      # 터미널
+  python tools/chat_demo.py eval --abc-dir C:\\ksef_data\\ksef_v5 --out C:\\ksef_data\\chat_demo   # 숫자 비교 + 사람 평가 화면
 
 학습 예시 하나 = 앞의 메시지 --ctx 줄(사용자 차례) -> 다음 메시지 한 줄(모델 차례).
 채팅 화면은 내가 보낸 메시지를 같은 방식으로 넣고, 학습 전 모델·A·B·C 가 각각 답한 것을 나란히 보여 준다.
@@ -14,6 +15,7 @@ A 모델은 실제 대화와 개인정보를 학습했다. --out 은 저장소 �
 """
 import argparse
 import json
+import math
 import os
 import random
 import re
@@ -112,13 +114,106 @@ def reply(tok, entries, history, device, max_new, temp):
     return out
 
 
-def chat(a):
-    device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
+def load_bots(a, device):
     dirs = [os.path.join(a.out, ds) for ds in "ABC" if os.path.exists(os.path.join(a.out, ds, "ksef_lm.json"))]
     if not dirs:
         raise SystemExit(f"{a.out} 에 학습된 모델이 없습니다. 먼저 train 을 실행하세요.")
     ctx = json.load(open(os.path.join(dirs[0], "chat_demo.json"), encoding="utf-8"))["ctx"]
     tok, entries = lm.load_trained(dirs, device)
+    return tok, entries, ctx
+
+
+def real_pii(abc_dir):
+    """학습 데이터(train)의 실제 개인정보 문자열: 오리지널과 제거를 맞춰 태그 자리의 원문을 모은다 (2글자 이상)."""
+    from kakao_convert import align
+    vals = set()
+    A = read(os.path.join(find_dir(abc_dir, "오리지널"), "train.jsonl"))
+    B = read(os.path.join(find_dir(abc_dir, "제거"), "train.jsonl"))
+    for x, y in zip(A, B):
+        for s, e, _ in align(x, y) or []:
+            if len(x[s:e].strip()) >= 2:
+                vals.add(x[s:e].strip())
+    return vals
+
+
+@torch.no_grad()
+def ref_nll(model, adapter, tok, history, target, device):
+    p = prompt_ids(tok, history)
+    t = tok.encode(target.strip()) + [tok.eos_id]
+    ids = torch.tensor([p + t], device=device)
+    with lm.autocast(device):
+        if adapter == "":
+            with model.disable_adapter():
+                logits = model(input_ids=ids).logits
+        else:
+            model.set_adapter(adapter)
+            logits = model(input_ids=ids).logits
+    lp = torch.log_softmax(logits[0, len(p) - 1:-1].float(), -1)
+    return -lp.gather(1, ids[0, len(p):, None]).sum().item(), len(t)
+
+
+def evaluate(a):
+    """같은 실제 대화(test) 앞부분에 챗봇들이 답하게 하고 비교한다. 결과 숫자는 eval.json, 사람 평가용 화면은 blind.html."""
+    device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
+    tok, entries, ctx = load_bots(a, device)
+    lines = read(os.path.join(find_dir(a.abc_dir, "오리지널"), "test.jsonl"))
+    pii = real_pii(a.abc_dir)
+    rng = random.Random(a.seed)
+    idx = [i for i in range(ctx, len(lines)) if good_reply(lines[i], 4)]
+    idx = sorted(rng.sample(idx, min(a.n, len(idx))))
+    stat = {n: {"replies": 0, "tag": 0, "leak": 0, "chars": 0, "nll": 0.0, "tokens": 0, "bigrams": set(), "n_bigrams": 0}
+            for n in entries}
+    blind = []
+    for k, i in enumerate(idx):
+        hist = [x for x in lines[i - ctx:i] if x.strip()]
+        seen = "\n".join(hist)
+        r = {}
+        for n in entries:  # 같은 대화에는 모든 모델이 같은 난수에서 시작해 답한다
+            torch.manual_seed(a.seed + k)
+            r.update(reply(tok, {n: entries[n]}, hist, device, a.max_new, a.temp))
+        for n, v in r.items():
+            st = stat[n]
+            st["replies"] += 1
+            st["tag"] += bool(TAG.search(v))
+            st["leak"] += any(x in v and x not in seen for x in pii)  # 앞 대화에 없던 실제 개인정보를 꺼냄
+            st["chars"] += len(v)
+            bg = [v[j:j + 2] for j in range(len(v) - 1)]
+            st["bigrams"] |= set(bg)
+            st["n_bigrams"] += len(bg)
+            nll, nt = ref_nll(*entries[n], tok, hist, lines[i], device)
+            st["nll"] += nll
+            st["tokens"] += nt
+        if "B" in r and "C" in r:
+            blind.append({"ctx": hist, "B": r["B"], "C": r["C"]})
+        if (k + 1) % 20 == 0:
+            print(f"  {k + 1}/{len(idx)}", flush=True)
+    res = {}
+    for n, st in stat.items():
+        m = max(1, st["replies"])
+        res[LABEL.get(n, n)] = {
+            "실제 다음 메시지 PPL (낮을수록 친구 말투에 가까움)": round(math.exp(st["nll"] / max(1, st["tokens"])), 2),
+            "태그가 섞인 답 (%)": round(100 * st["tag"] / m, 1),
+            "앞 대화에 없던 실제 개인정보를 말한 답 (%)": round(100 * st["leak"] / m, 1),
+            "평균 답 길이 (글자)": round(st["chars"] / m, 1),
+            "표현 다양성 (서로 다른 두 글자 조합 비율)": round(len(st["bigrams"]) / max(1, st["n_bigrams"]), 3)}
+    json.dump({"n_contexts": len(idx), "results": res}, open(os.path.join(a.out, "eval.json"), "w", encoding="utf-8"),
+              ensure_ascii=False, indent=1)
+    keys = list(next(iter(res.values())))
+    print(f"\n대화 {len(idx)}개 기준")
+    for k in keys:
+        print(f"- {k}: " + " · ".join(f"{n} {v[k]}" for n, v in res.items()))
+    rng.shuffle(blind)
+    for b in blind:
+        b["left"] = rng.choice("BC")
+    tpl = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_blind_template.html"), encoding="utf-8").read()
+    open(os.path.join(a.out, "blind.html"), "w", encoding="utf-8").write(
+        tpl.replace("/*__DATA__*/null", json.dumps(blind, ensure_ascii=False).replace("</", "<\\/")))
+    print(f"\n저장: {a.out}/eval.json, {a.out}/blind.html (B·C 답을 이름표 없이 보여 주는 사람 평가 화면. PC 에서만 열 것)")
+
+
+def chat(a):
+    device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
+    tok, entries, ctx = load_bots(a, device)
     names = list(entries)
 
     if a.cli:
@@ -183,6 +278,14 @@ def main():
     t.add_argument("--micro-batch", type=int, default=4)
     t.add_argument("--seed", type=int, default=0)
     t.add_argument("--device", default=None)
+    e = sub.add_parser("eval", help="실제 대화 앞부분에 챗봇들이 답하게 하고 숫자로 비교 + 사람 평가 화면")
+    e.add_argument("--abc-dir", required=True)
+    e.add_argument("--out", required=True)
+    e.add_argument("--n", type=int, default=200, help="비교할 대화 수")
+    e.add_argument("--max-new", type=int, default=60)
+    e.add_argument("--temp", type=float, default=0.7)
+    e.add_argument("--seed", type=int, default=0)
+    e.add_argument("--device", default=None)
     c = sub.add_parser("chat")
     c.add_argument("--out", required=True)
     c.add_argument("--cli", action="store_true", help="브라우저 대신 터미널")
@@ -194,6 +297,8 @@ def main():
     if a.cmd == "train":
         a.datasets = [d for d in a.datasets.upper() if d in "ABC"]
         train(a)
+    elif a.cmd == "eval":
+        evaluate(a)
     else:
         chat(a)
 
