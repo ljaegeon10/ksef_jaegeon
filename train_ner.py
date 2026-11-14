@@ -15,6 +15,11 @@
 --chat-aug N: 채팅체 합성 문장 N 개(가상 이름 + 이름 아닌 채팅 표현)를 학습 데이터에 섞는다 (pipeline/chat_ner.py).
   별도 시드로 만든 채팅체 평가 문장(--chat-eval 개)으로 채팅 PS 정밀도·재현율도 따로 기록한다.
   체크포인트는 그대로 KLUE 검증 PS F1 로 고른다 (예전 모델과 같은 기준으로 비교 가능).
+--kakao <make_abc 출력 폴더>: 검수한 이름 사전으로 만든 카톡 데이터(오리지널 + 제거)를 정답 라벨로 써서 실제 채팅도 학습한다.
+  제거 데이터의 [NAME] 자리 = 사람 이름(PS). train 줄만 학습에 쓰고, test 줄은 학습에 넣지 않고 실제 카톡 평가(kakao_test)로 쓴다.
+  --kakao-share: 전체 학습 데이터 중 카톡 줄의 비율 상한 (기본 0.2 = 일반 문장 80%). 이름 있는 줄을 먼저 넣고,
+  이름 없는 줄을 --kakao-neg-ratio 배만큼 섞는다. 라벨은 '사전 + NER' 결과라 완전한 정답은 아니다(놓친 이름은 O 로 남음).
+  이 모델은 실제 이름을 학습하므로 PC 밖으로 내보내지 말 것.
 결과: <output>/ner_metrics.json, <output>/ksef_ner.json (run_all.py 가 읽는 입력 방식 정보)
 """
 import argparse
@@ -45,6 +50,9 @@ ap.add_argument("--max-eval", type=int, default=None, help="디버그용: 검증
 ap.add_argument("--eval-only", default=None, help="학습 없이 이 모델(경로/허브 id)을 평가")
 ap.add_argument("--chat-aug", type=int, default=0, help="학습에 섞을 채팅체 합성 문장 수 (0 이면 KLUE 만)")
 ap.add_argument("--chat-eval", type=int, default=1000, help="채팅체 합성 평가 문장 수")
+ap.add_argument("--kakao", default=None, help="make_abc.py 출력 폴더 (오리지널/제거): 실제 카톡을 학습·평가에 사용")
+ap.add_argument("--kakao-share", type=float, default=0.2, help="학습 데이터 중 카톡 줄 비율 상한")
+ap.add_argument("--kakao-neg-ratio", type=float, default=1.0, help="이름 있는 줄 1개당 이름 없는 줄 수")
 a = ap.parse_args()
 
 ds = load_dataset("klue/klue", "ner")
@@ -63,6 +71,50 @@ if a.chat_aug:  # 학습용과 평가용은 다른 시드 (같은 문장이 겹�
     aug = Dataset.from_list(chat_ner.make(a.chat_aug, label2id, seed=a.seed), features=feats)
     ds["train"] = concatenate_datasets([ds["train"], aug]).shuffle(seed=a.seed)
 ds["chat"] = Dataset.from_list(chat_ner.make(a.chat_eval, label2id, seed=10_000 + a.seed), features=feats)
+kakao_info = None
+if a.kakao:
+    import random
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools"))
+    from kakao_convert import align
+    from make_abc import find_dir, read
+
+    def kakao_rows(split):
+        A = read(os.path.join(find_dir(a.kakao, "오리지널"), f"{split}.jsonl"))
+        B = read(os.path.join(find_dir(a.kakao, "제거"), f"{split}.jsonl"))
+        assert len(A) == len(B), f"{split}: 오리지널 {len(A)}줄, 제거 {len(B)}줄"
+        pos, neg = [], []
+        for x, y in zip(A, B):
+            sp = align(x, y)
+            if sp is None or not x.strip():
+                continue
+            tags = [O] * len(x)
+            for s0, e0, lab in sp:
+                if lab != "PER":
+                    continue
+                k = 0
+                for c in range(s0, e0):
+                    if not x[c].isspace():
+                        tags[c] = label2id["B-PS"] if k == 0 else label2id["I-PS"]
+                        k += 1
+            (pos if any(t != O for t in tags) else neg).append({"sentence": x, "tokens": list(x), "ner_tags": tags})
+        return pos, neg
+
+    rng = random.Random(a.seed)
+    pos, neg = kakao_rows("train")
+    rng.shuffle(pos), rng.shuffle(neg)
+    cap = int(len(ds["train"]) * a.kakao_share / max(1e-9, 1 - a.kakao_share))  # 일반 문장 대비 카톡 줄 상한
+    n_pos = min(len(pos), int(cap / (1 + a.kakao_neg_ratio)) or 1)
+    n_neg = min(len(neg), int(n_pos * a.kakao_neg_ratio), max(0, cap - n_pos))
+    if not a.eval_only:
+        add = Dataset.from_list(pos[:n_pos] + neg[:n_neg], features=feats)
+        general = len(ds["train"])
+        ds["train"] = concatenate_datasets([ds["train"], add]).shuffle(seed=a.seed)
+        print(f"[카톡] 학습에 추가: 이름 있는 줄 {n_pos}/{len(pos)}, 이름 없는 줄 {n_neg}/{len(neg)} "
+              f"-> 전체 {len(ds['train'])}줄 중 카톡 {100 * (n_pos + n_neg) / len(ds['train']):.1f}% (일반·합성 {general}줄)")
+    tp, tn = kakao_rows("test")
+    ds["kakao_test"] = Dataset.from_list(tp + tn, features=feats)
+    kakao_info = {"train_name_lines": n_pos, "train_other_lines": n_neg, "available_name_lines": len(pos),
+                  "share": a.kakao_share, "test_lines": len(tp) + len(tn), "test_name_lines": len(tp)}
 src = a.eval_only or a.model
 tok = AutoTokenizer.from_pretrained(src)
 
@@ -232,7 +284,12 @@ for b in (0.0, 0.5, 1.0, 1.5, 2.0, 3.0):
 ps = base.get("PS", {})
 cl = trainer.predict(tokenized["chat"]).predictions
 chat = evaluate_logits(cl[0] if isinstance(cl, tuple) else cl, "chat").get("PS", {})
-m = {"model": src, "mode": a.mode, "chat_aug": a.chat_aug, "split": "klue validation", "n_sentences": len(ds["validation"]),
+if a.kakao:
+    kl = trainer.predict(tokenized["kakao_test"]).predictions
+    kk = evaluate_logits(kl[0] if isinstance(kl, tuple) else kl, "kakao_test").get("PS", {})
+    kakao_info.update({"PS_precision": kk.get("precision", 0.0), "PS_recall": kk.get("recall", 0.0), "PS_f1": kk.get("f1", 0.0),
+                       "PS_support": kk.get("support", 0)})
+m = {"model": src, "mode": a.mode, "chat_aug": a.chat_aug, "kakao": kakao_info, "split": "klue validation", "n_sentences": len(ds["validation"]),
      "f1": base["overall"]["f1"], "precision": base["overall"]["precision"], "recall": base["overall"]["recall"],
      "PS_f1": ps.get("f1"), "PS_precision": ps.get("precision"), "PS_recall": ps.get("recall"),
      "PS_support": ps.get("support"), "per_type": base, "ps_bias_sweep": sweep,
@@ -248,6 +305,9 @@ print(f"\n[글자 단위, KLUE 검증 {len(ds['validation'])}문장] 전체 F1 {
 c = m["chat_synthetic"]
 print(f"[채팅체 합성 {c['n_sentences']}문장] PS P {c['PS_precision']:.4f} R {c['PS_recall']:.4f} F1 {c['PS_f1']:.4f} "
       "(학습에 섞은 생성기와 같은 방식이라 낙관적인 값)")
+if kakao_info:
+    print(f"[실제 카톡 test {kakao_info['test_lines']}줄, 학습에 안 쓴 줄] PS P {kakao_info['PS_precision']:.4f} "
+          f"R {kakao_info['PS_recall']:.4f} F1 {kakao_info['PS_f1']:.4f} (정답 {kakao_info['PS_support']}개, 라벨 = 검수 사전 + NER)")
 print("PS bias 를 더했을 때 (검증셋으로 고른 값이라 낙관적인 추정임):")
 for s in sweep:
     print(f"  bias {s['ps_bias']:>3}: P {s['precision']:.4f}  R {s['recall']:.4f}  F1 {s['f1']:.4f}")
