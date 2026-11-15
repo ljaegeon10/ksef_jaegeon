@@ -124,6 +124,10 @@ def main():
     ap.add_argument("--pseudo-style", default="v2", choices=["v1", "v2"])
     ap.add_argument("--names", default=None, help="검수한 이름 사전 names.json (tools/name_candidates.py)")
     ap.add_argument("--strict-names", action="store_true", help="--names 와 함께: 사전에 없는 NER 판단은 버린다 (정밀도 우선)")
+    ap.add_argument("--ner2", default=None, help="두 번째 NER (--names 와 함께). 애매한 단어는 둘 중 하나만 찾아도 지운다")
+    ap.add_argument("--ps-bias2", type=float, default=0.0)
+    ap.add_argument("--unreviewed", default=None, choices=["keep", "drop", "agree"],
+                    help="사전에 없는 NER 판단: keep 그대로 씀(--ner2 가 있으면 합집합) / drop 버림 / agree 두 NER 이 모두 찾은 것만")
     ap.add_argument("--reuse", default=None, help="기존 make_abc 출력 폴더: 오리지널·제거를 그대로 쓰고 치환만 새로 만든다")
     a = ap.parse_args()
     if not a.reuse and not (a.src and a.ner):
@@ -145,13 +149,20 @@ def main():
     src_dir = find_dir(a.src, "오리지널")
     splits = {s: read(os.path.join(src_dir, f"{s}.jsonl")) for s in ("train", "test")}
     name_dict = load_names(a.names) if a.names else None
-    det = Detector(ner, name_filter=not a.no_name_filter, names=name_dict, strict=a.strict_names)
+    ner2 = None
+    if a.ner2:
+        ner2 = HFTagger({"person_labels": ["PS", "PER"], "ps_bias": a.ps_bias2, "max_len": 256}, device)
+        ner2.load(a.ner2)
+        print(f"NER2: {a.ner2} (입력 방식 {ner2.mode}, ps_bias {a.ps_bias2})")
+    det = Detector(ner, name_filter=not a.no_name_filter, names=name_dict, strict=a.strict_names, ner2=ner2,
+                   unreviewed=a.unreviewed)
     spans = {s: det.detect_many(t) for s, t in splits.items()}
 
     names = {t[x:y] for s in splits for t, sp in zip(splits[s], spans[s]) for x, y, lab in sp if lab == "PER"}
     pseudo = Pseudonymizer(load_or_create_secret(os.path.join(a.out, "secret.key")), names, a.pseudo_style)
 
-    stats = {"ner": a.ner, "ps_bias": a.ps_bias, "pseudo_style": a.pseudo_style, "lines": {}, "detected": {}}
+    stats = {"ner": a.ner, "ps_bias": a.ps_bias, "ner2": a.ner2, "ps_bias2": a.ps_bias2 if a.ner2 else None,
+             "unreviewed": det.unrev, "pseudo_style": a.pseudo_style, "lines": {}, "detected": {}}
     for s in ("train", "test"):  # train 부터 처리 -> 가명 배정 순서 고정
         texts, sp = splits[s], spans[s]
         write(os.path.join(a.out, "오리지널", f"{s}.jsonl"), texts)

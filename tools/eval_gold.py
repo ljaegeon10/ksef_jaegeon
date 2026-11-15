@@ -72,6 +72,8 @@ def main():
     ap.add_argument("--split", default="dev", choices=["dev", "test", "all"])
     ap.add_argument("--ps-bias", type=float, default=0.0)
     ap.add_argument("--sweep", action="store_true", help="dev 에서 ps_bias 0~3 을 바꿔 가며 잰다")
+    ap.add_argument("--pair", default=None, help="두 NER 을 합친 방식도 잰다: 주모델+보조모델 (예: v4+v2, --ner 의 이름으로). "
+                                                 "합집합 = 둘 중 하나라도 찾으면, 합의 = 검수 안 된 것은 둘 다 찾을 때만")
     ap.add_argument("--device", default=None)
     ap.add_argument("--out", default=None, help="결과 json 경로")
     a = ap.parse_args()
@@ -92,7 +94,7 @@ def main():
     names = load_names(a.names) if a.names else None
     print(f"정답 {len(rows)}줄 ({a.split}), 정답 이름 {sum(map(len, gold))}개")
 
-    res = {}
+    res, raws = {}, {}
     for item in a.ner.split(","):
         label, path = item.split("=", 1) if "=" in item else (os.path.basename(item.rstrip("/\\")), item)
         ner = HFTagger({"person_labels": ["PS", "PER"], "ps_bias": a.ps_bias, "max_len": 256}, device)
@@ -101,6 +103,7 @@ def main():
             ner.ps_bias = b
             raw = [[x for x in (strip(t, s, e) for s, e in sp) if x] for t, sp in zip(lines, ner.predict(lines))]
             filt = [[(s, e) for s, e in sp if not is_not_name(t[s:e])] for t, sp in zip(lines, raw)]
+            raws[label] = raw
             key = f"{label} ({ner.mode}" + (f", bias {b:+.1f})" if a.sweep or b else ")")
             res[f"{key} NER 단독"] = score(gold, raw)
             res[f"{key} NER + 필터"] = score(gold, filt)
@@ -114,6 +117,14 @@ def main():
         del ner
         if device.startswith("cuda"):
             torch.cuda.empty_cache()
+
+    if a.pair and names and not a.sweep:
+        for pr in a.pair.split(","):
+            x, y = pr.split("+")
+            for mode, title in (("keep", "합집합"), ("agree", "합의")):
+                det = Detector(Fixed(raws[x]), names=names, ner2=Fixed(raws[y]), unreviewed=mode)
+                pipe = [[(s, e) for s, e, lab in sp if lab == "PER"] for sp in det.detect_many(lines)]
+                res[f"{x}+{y} 두 모델 {title} + 사전"] = score(gold, pipe)
 
     w = max(len(k) for k in res)
     print(f"\n{'':<{w}}  {'정확 P':>7} {'R':>6} {'F1':>6}  |  {'겹침 P':>7} {'R':>6} {'F1':>6}  | 예측 수")
