@@ -6,6 +6,7 @@
 
   A 방식  ner_v2_chat + 이름 사전 (기본 모드, 판단 기준 0)     = 지금 ksef_v5 를 만든 방식 (재현율 우선)
   B 방식  ner_v4_clean + 이름 사전 (엄격 모드, 판단 기준 +0.5)  = test F1 0.901 조합 (정밀도 우선)
+  합친 방식  두 모델 + 이름 사전: 사전 이름은 항상, 애매한 단어는 둘 중 하나만 찾아도, 사전에 없는 것은 두 모델이 모두 찾을 때만
 
 각 방식마다: 찾은 개인정보 표시(사전 / NER / 정규식 구분), 마스킹 결과(B 데이터 방식), 가명 치환 결과(C 데이터 방식, 가명 v2).
 가명은 이 화면 전용 임시 키로 만든다(실제 데이터의 secret.key 를 쓰지 않으므로 실제 데이터의 가명과 다르다).
@@ -66,13 +67,17 @@ def main():
     exact = sorted((n for n in names["names"] if len(n) >= 2), key=len, reverse=True)
     name_rx = re.compile("|".join(map(re.escape, exact))) if exact else None
     key = secrets.token_bytes(32)  # 화면 전용 임시 키
-    sides = {}
-    for side, path, bias, strict in (("A", a.a_ner, a.a_bias, False), ("B", a.b_ner, a.b_bias, True)):
-        ner = HFTagger({"person_labels": ["PS", "PER"], "ps_bias": bias, "max_len": 256}, device)
-        ner.load(path)
-        sides[side] = (Detector(ner, names=names, strict=strict), Pseudonymizer(key, names["names"], style="v2"))
-    title = {"A": f"A 방식 · {os.path.basename(a.a_ner.rstrip('/'))} + 사전 (기본, 판단 기준 {a.a_bias:+.1f})",
-             "B": f"B 방식 · {os.path.basename(a.b_ner.rstrip('/'))} + 사전 (엄격, 판단 기준 {a.b_bias:+.1f})"}
+    taggers = {}
+    for side, path, bias in (("A", a.a_ner, a.a_bias), ("B", a.b_ner, a.b_bias)):
+        taggers[side] = HFTagger({"person_labels": ["PS", "PER"], "ps_bias": bias, "max_len": 256}, device)
+        taggers[side].load(path)
+    na, nb = os.path.basename(a.a_ner.rstrip("/\\")), os.path.basename(a.b_ner.rstrip("/\\"))
+    new_ps = lambda: Pseudonymizer(key, names["names"], style="v2")
+    sides = {"A": (Detector(taggers["A"], names=names), new_ps()),
+             "B": (Detector(taggers["B"], names=names, strict=True), new_ps()),
+             "합침": (Detector(taggers["B"], names=names, ner2=taggers["A"], unreviewed="agree"), new_ps())}
+    title = {"A": f"A 방식 · {na} + 사전 (기본)", "B": f"B 방식 · {nb} + 사전 (엄격)",
+             "합침": "합친 방식 · 두 모델 + 사전 (검수 안 된 것은 둘 다 찾을 때만)"}
 
     if a.cli:
         print("문장을 입력하세요 (빈 줄이나 /q 로 종료).")
@@ -96,7 +101,7 @@ def main():
 
     def run(t):
         out = []
-        for side in ("A", "B"):
+        for side in sides:
             det, ps = sides[side]
             tagged, masked, pseudo = analyze(t, det, ps, name_rx)
             out += [highlight(t, tagged), masked, pseudo]
@@ -110,7 +115,7 @@ def main():
         btn = gr.Button("확인", variant="primary")
         outs = []
         with gr.Row():
-            for side in ("A", "B"):
+            for side in sides:
                 with gr.Column():
                     gr.Markdown(f"### {title[side]}")
                     outs += [gr.HTML(), gr.Textbox(label="마스킹 (B 데이터 방식)"), gr.Textbox(label="가명 치환 (C 데이터 방식)")]

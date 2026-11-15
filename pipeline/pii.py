@@ -49,14 +49,21 @@ class Detector:
       names      2글자 이상은 문장 어디에 나오든 사전 매칭으로 잡는다 (NER 이 그 줄에서 놓쳐도 잡힘)
       ambiguous  이름이기도 하고 일반 단어이기도 한 것: NER 이 그 자리를 이름이라고 할 때만 잡는다 (1글자 이름도 여기)
       not_names  NER 이 이름이라고 해도 버린다
-      사전에 없는 NER 결과는 채팅체 필터만 거쳐 그대로 쓴다 (검수 후 새로 생긴 줄 대비)
+      사전에 없는(검수 안 된) NER 결과는 unreviewed 설정에 따른다:
+        keep   채팅체 필터만 거쳐 그대로 쓴다 (기본, 재현율 우선)
+        drop   버린다 (strict=True 와 같음, 정밀도 우선)
+        agree  두 NER(ner, ner2)이 모두 이름이라고 한 것만 쓴다 (둘의 절충)
+    ner2(두 번째 NER)를 주면 '애매' 단어는 둘 중 하나만 이름이라고 해도 잡는다. keep 에서는 두 모델의 합집합이 된다.
     """
 
-    def __init__(self, ner=None, name_miss_rate=0.0, seed=0, name_filter=True, names=None, strict=False):
+    def __init__(self, ner=None, name_miss_rate=0.0, seed=0, name_filter=True, names=None, strict=False,
+                 ner2=None, unreviewed=None):
         """name_miss_rate: 탐지된 인명을 확률적으로 놓치게 하는 '시뮬레이션' 변수(기본 0).
         NER 성능이 낮을 때의 유출 위험을 민감도 분석하기 위한 것이며, 실제 NER 성능 측정과는 별개다."""
         self.ner = ner
-        self.strict = strict  # names 와 함께: 사전에 없는(검수 안 된) NER 판단은 버린다 (정밀도 우선)
+        self.ner2 = ner2
+        self.unrev = unreviewed or ("drop" if strict else "keep")
+        assert self.unrev in ("keep", "drop", "agree") and (self.unrev != "agree" or ner2 is not None)
         self.miss = name_miss_rate
         self.rng = random.Random(seed)
         self.name_filter = name_filter  # 채팅체 오탐(ㅇㅃㄴ, 야야야, 헐 ...) 제거 규칙 (pipeline/name_filter.py)
@@ -72,9 +79,10 @@ class Detector:
             if exact:  # 긴 이름부터: '김민수'가 있으면 '민수'보다 먼저 잡힌다
                 self.name_rx = re.compile("|".join(re.escape(n) for n in exact))
 
-    def _ner_spans(self, texts):
+    def _ner_spans(self, texts, ner=None):
+        ner = ner or self.ner
         names = [[] for _ in texts]
-        if self.ner is None:
+        if ner is None:
             return names
         lines, owners = [], []
         for i, t in enumerate(texts):
@@ -82,16 +90,19 @@ class Detector:
             for ln in t.split("\n"):
                 lines.append(ln), owners.append((i, off))
                 off += len(ln) + 1
-        for (i, off), spans in zip(owners, self.ner.predict(lines)):
+        for (i, off), spans in zip(owners, ner.predict(lines)):
             names[i] += [(s + off, e + off) for s, e in spans]
         return names
 
     def detect_many(self, texts):
         out = []
         st = self.stats
-        for t, ner in zip(texts, self._ner_spans(texts)):
+        second = self._ner_spans(texts, self.ner2) if self.ner2 is not None else [[] for _ in texts]
+        for t, ner, ner_b in zip(texts, self._ner_spans(texts), second):
             rs = regex_spans(t)
             hit = lambda s, e, spans: any(s < y and x < e for x, y, *_ in spans)
+            first_only = ner
+            ner = ner + [sp for sp in ner_b if not hit(sp[0], sp[1], first_only)]  # 두 번째 모델만 찾은 것도 후보에 넣는다
             dic = []
             if self.name_rx:
                 dic = [(m.start(), m.end(), "PER") for m in self.name_rx.finditer(t) if not hit(m.start(), m.end(), rs)]
@@ -117,7 +128,7 @@ class Detector:
                     st["ner_dropped_filter"] += 1
                     continue
                 elif self.names:
-                    if self.strict:
+                    if self.unrev == "drop" or (self.unrev == "agree" and not (hit(s, e, first_only) and hit(s, e, ner_b))):
                         st["ner_dropped_unreviewed"] = st.get("ner_dropped_unreviewed", 0) + 1
                         continue
                     st["ner_kept_unreviewed"] += 1
