@@ -19,6 +19,10 @@
   제거 데이터의 [NAME] 자리 = 사람 이름(PS). train 줄만 학습에 쓰고, test 줄은 학습에 넣지 않고 실제 카톡 평가(kakao_test)로 쓴다.
   --kakao-share: 전체 학습 데이터 중 카톡 줄의 비율 상한 (기본 0.2 = 일반 문장 80%). 이름 있는 줄을 먼저 넣고,
   이름 없는 줄을 --kakao-neg-ratio 배만큼 섞는다. 라벨은 '사전 + NER' 결과라 완전한 정답은 아니다(놓친 이름은 O 로 남음).
+  --kakao-names <names.json>: 라벨을 사람이 검수한 이름 사전으로만 만든다 (권장, 노이즈 없는 라벨).
+    사전의 '이름' 위치 = 이름, '아님' 이 들어 있는 줄 = 어려운 오답 예시(우선 사용),
+    '애매' 가 있거나 사전에 없는 NER 판단이 섞인 줄은 학습에서 뺀다.
+  --gold <gold.json>: tools/gold_label.py 로 사람이 단 정답으로 dev / test 점수를 따로 기록한다.
   이 모델은 실제 이름을 학습하므로 PC 밖으로 내보내지 말 것.
 결과: <output>/ner_metrics.json, <output>/ksef_ner.json (run_all.py 가 읽는 입력 방식 정보)
 """
@@ -53,6 +57,8 @@ ap.add_argument("--chat-eval", type=int, default=1000, help="채팅체 합성 �
 ap.add_argument("--kakao", default=None, help="make_abc.py 출력 폴더 (오리지널/제거): 실제 카톡을 학습·평가에 사용")
 ap.add_argument("--kakao-share", type=float, default=0.2, help="학습 데이터 중 카톡 줄 비율 상한")
 ap.add_argument("--kakao-neg-ratio", type=float, default=1.0, help="이름 있는 줄 1개당 이름 없는 줄 수")
+ap.add_argument("--kakao-names", default=None, help="검수한 이름 사전 names.json: 사전만으로 카톡 라벨을 만든다")
+ap.add_argument("--gold", default=None, help="사람이 단 카톡 정답 gold.json (tools/gold_label.py): dev/test 점수 기록")
 a = ap.parse_args()
 
 ds = load_dataset("klue/klue", "ner")
@@ -78,15 +84,42 @@ if a.kakao:
     from kakao_convert import align
     from make_abc import find_dir, read
 
-    def kakao_rows(split):
+    import re
+    from pipeline.pii import load_names, regex_spans
+    nd = load_names(a.kakao_names) if a.kakao_names else None
+    if nd:
+        exact = sorted((n for n in nd["names"] if len(n) >= 2), key=len, reverse=True)
+        name_rx = re.compile("|".join(map(re.escape, exact))) if exact else None
+        amb = nd["ambiguous"] | {n for n in nd["names"] if len(n) < 2}
+        not_rx = re.compile("|".join(map(re.escape, sorted(nd["not_names"], key=len, reverse=True)))) if nd["not_names"] else None
+    kakao_skipped = {"ambiguous": 0, "unreviewed": 0}
+
+    def dict_spans(x, sp):
+        """사전 라벨: 사전 이름 위치. 애매한 단어나 사전에 없는 NER 판단이 섞인 줄은 None (학습에서 뺌)."""
+        if any(m in x for m in amb):
+            kakao_skipped["ambiguous"] += 1
+            return None
+        pii = regex_spans(x)
+        hits = [(m.start(), m.end(), "PER") for m in name_rx.finditer(x)
+                if not any(m.start() < e and s < m.end() for s, e, _ in pii)] if name_rx else []
+        if any(lab == "PER" and not any(s0 < e and s < e0 for s, e, _ in hits) for s0, e0, lab in sp):
+            kakao_skipped["unreviewed"] += 1
+            return None
+        return hits
+
+    def kakao_rows(split, use_dict=False):
         A = read(os.path.join(find_dir(a.kakao, "오리지널"), f"{split}.jsonl"))
         B = read(os.path.join(find_dir(a.kakao, "제거"), f"{split}.jsonl"))
         assert len(A) == len(B), f"{split}: 오리지널 {len(A)}줄, 제거 {len(B)}줄"
-        pos, neg = [], []
+        pos, neg, hard = [], [], []
         for x, y in zip(A, B):
             sp = align(x, y)
             if sp is None or not x.strip():
                 continue
+            if use_dict:
+                sp = dict_spans(x, sp)
+                if sp is None:
+                    continue
             tags = [O] * len(x)
             for s0, e0, lab in sp:
                 if lab != "PER":
@@ -96,12 +129,19 @@ if a.kakao:
                     if not x[c].isspace():
                         tags[c] = label2id["B-PS"] if k == 0 else label2id["I-PS"]
                         k += 1
-            (pos if any(t != O for t in tags) else neg).append({"sentence": x, "tokens": list(x), "ner_tags": tags})
-        return pos, neg
+            row = {"sentence": x, "tokens": list(x), "ner_tags": tags}
+            if any(t != O for t in tags):
+                pos.append(row)
+            elif use_dict and not_rx and not_rx.search(x):
+                hard.append(row)  # '아님'(감탄사·일반 단어)이 들어 있는 줄: 오탐을 줄이는 어려운 오답 예시
+            else:
+                neg.append(row)
+        rng.shuffle(hard), rng.shuffle(neg)
+        return pos, hard + neg
 
     rng = random.Random(a.seed)
-    pos, neg = kakao_rows("train")
-    rng.shuffle(pos), rng.shuffle(neg)
+    pos, neg = kakao_rows("train", use_dict=bool(nd))
+    rng.shuffle(pos)
     cap = int(len(ds["train"]) * a.kakao_share / max(1e-9, 1 - a.kakao_share))  # 일반 문장 대비 카톡 줄 상한
     n_pos = min(len(pos), int(cap / (1 + a.kakao_neg_ratio)) or 1)
     n_neg = min(len(neg), int(n_pos * a.kakao_neg_ratio), max(0, cap - n_pos))
@@ -113,8 +153,32 @@ if a.kakao:
               f"-> 전체 {len(ds['train'])}줄 중 카톡 {100 * (n_pos + n_neg) / len(ds['train']):.1f}% (일반·합성 {general}줄)")
     tp, tn = kakao_rows("test")
     ds["kakao_test"] = Dataset.from_list(tp + tn, features=feats)
-    kakao_info = {"train_name_lines": n_pos, "train_other_lines": n_neg, "available_name_lines": len(pos),
+    kakao_info = {"labels": "names_dict" if nd else "removed_data", "skipped_lines": kakao_skipped if nd else None,
+                  "train_name_lines": n_pos, "train_other_lines": n_neg, "available_name_lines": len(pos),
                   "share": a.kakao_share, "test_lines": len(tp) + len(tn), "test_name_lines": len(tp)}
+gold_info = None
+if a.gold:
+    import hashlib
+    if not a.kakao:
+        ap.error("--gold 는 --kakao (정답을 만들 때 쓴 정리본의 make_abc 출력) 와 함께 쓰세요")
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools"))
+    from make_abc import find_dir, read
+    T = read(os.path.join(find_dir(a.kakao, "오리지널"), "test.jsonl"))
+    gold_info = {}
+    for part in ("dev", "test"):
+        rows = []
+        for r in json.load(open(a.gold, encoding="utf-8"))["lines"]:
+            if not r["done"] or r["split"] != part:
+                continue
+            x = T[r["i"]]
+            assert hashlib.sha1(x.encode("utf-8")).hexdigest()[:10] == r["h"], "정답 줄이 --kakao 의 test 와 다릅니다"
+            tags = [O] * len(x)
+            for s0, e0 in r["spans"]:
+                for k, c in enumerate(range(s0, e0)):
+                    tags[c] = label2id["B-PS"] if k == 0 else label2id["I-PS"]
+            rows.append({"sentence": x, "tokens": list(x), "ner_tags": tags})
+        ds["gold_" + part] = Dataset.from_list(rows, features=feats)
+        gold_info[part] = {"lines": len(rows)}
 src = a.eval_only or a.model
 tok = AutoTokenizer.from_pretrained(src)
 
@@ -289,7 +353,14 @@ if a.kakao:
     kk = evaluate_logits(kl[0] if isinstance(kl, tuple) else kl, "kakao_test").get("PS", {})
     kakao_info.update({"PS_precision": kk.get("precision", 0.0), "PS_recall": kk.get("recall", 0.0), "PS_f1": kk.get("f1", 0.0),
                        "PS_support": kk.get("support", 0)})
-m = {"model": src, "mode": a.mode, "chat_aug": a.chat_aug, "kakao": kakao_info, "split": "klue validation", "n_sentences": len(ds["validation"]),
+if gold_info:
+    for part in ("dev", "test"):
+        if gold_info[part]["lines"]:
+            gl = trainer.predict(tokenized["gold_" + part]).predictions
+            gg = evaluate_logits(gl[0] if isinstance(gl, tuple) else gl, "gold_" + part).get("PS", {})
+            gold_info[part].update({"PS_precision": gg.get("precision", 0.0), "PS_recall": gg.get("recall", 0.0),
+                                    "PS_f1": gg.get("f1", 0.0), "PS_support": gg.get("support", 0)})
+m = {"model": src, "mode": a.mode, "chat_aug": a.chat_aug, "kakao": kakao_info, "gold": gold_info, "split": "klue validation", "n_sentences": len(ds["validation"]),
      "f1": base["overall"]["f1"], "precision": base["overall"]["precision"], "recall": base["overall"]["recall"],
      "PS_f1": ps.get("f1"), "PS_precision": ps.get("precision"), "PS_recall": ps.get("recall"),
      "PS_support": ps.get("support"), "per_type": base, "ps_bias_sweep": sweep,
@@ -308,6 +379,10 @@ print(f"[채팅체 합성 {c['n_sentences']}문장] PS P {c['PS_precision']:.4f}
 if kakao_info:
     print(f"[실제 카톡 test {kakao_info['test_lines']}줄, 학습에 안 쓴 줄] PS P {kakao_info['PS_precision']:.4f} "
           f"R {kakao_info['PS_recall']:.4f} F1 {kakao_info['PS_f1']:.4f} (정답 {kakao_info['PS_support']}개, 라벨 = 검수 사전 + NER)")
+for part, v in (gold_info or {}).items():
+    if v["lines"]:
+        print(f"[사람 정답 카톡 {part} {v['lines']}줄] PS P {v['PS_precision']:.4f} R {v['PS_recall']:.4f} F1 {v['PS_f1']:.4f} "
+              f"(정답 {v['PS_support']}개)" + ("  <- 설정 고를 때는 보지 말 것" if part == "test" else ""))
 print("PS bias 를 더했을 때 (검증셋으로 고른 값이라 낙관적인 추정임):")
 for s in sweep:
     print(f"  bias {s['ps_bias']:>3}: P {s['precision']:.4f}  R {s['recall']:.4f}  F1 {s['f1']:.4f}")
