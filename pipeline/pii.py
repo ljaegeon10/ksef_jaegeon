@@ -52,10 +52,11 @@ class Detector:
       사전에 없는 NER 결과는 채팅체 필터만 거쳐 그대로 쓴다 (검수 후 새로 생긴 줄 대비)
     """
 
-    def __init__(self, ner=None, name_miss_rate=0.0, seed=0, name_filter=True, names=None):
+    def __init__(self, ner=None, name_miss_rate=0.0, seed=0, name_filter=True, names=None, strict=False):
         """name_miss_rate: 탐지된 인명을 확률적으로 놓치게 하는 '시뮬레이션' 변수(기본 0).
         NER 성능이 낮을 때의 유출 위험을 민감도 분석하기 위한 것이며, 실제 NER 성능 측정과는 별개다."""
         self.ner = ner
+        self.strict = strict  # names 와 함께: 사전에 없는(검수 안 된) NER 판단은 버린다 (정밀도 우선)
         self.miss = name_miss_rate
         self.rng = random.Random(seed)
         self.name_filter = name_filter  # 채팅체 오탐(ㅇㅃㄴ, 야야야, 헐 ...) 제거 규칙 (pipeline/name_filter.py)
@@ -116,6 +117,9 @@ class Detector:
                     st["ner_dropped_filter"] += 1
                     continue
                 elif self.names:
+                    if self.strict:
+                        st["ner_dropped_unreviewed"] = st.get("ner_dropped_unreviewed", 0) + 1
+                        continue
                     st["ner_kept_unreviewed"] += 1
                     self.unreviewed[x] = self.unreviewed.get(x, 0) + 1
                 if self.miss and self.rng.random() < self.miss:
