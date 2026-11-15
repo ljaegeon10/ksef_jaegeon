@@ -17,3 +17,5 @@ candidates.json
 results/*/models/
 blind.html
 eval.json
+gold.json
+gold_label.html

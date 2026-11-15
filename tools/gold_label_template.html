@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>카톡 정답 달기</title>
+<style>
+:root{--bg:#f7f6f2;--card:#fff;--ink:#1d2433;--sub:#5b6270;--line:#dcd8cc;--name:#cdeedd;--nameb:#1f7a4d;--focus:#2f5da8;--done:#eef3fb}
+@media (prefers-color-scheme:dark){:root{--bg:#15181e;--card:#1e222a;--ink:#e8eaee;--sub:#a3a9b5;--line:#343a46;--name:#1f4a36;--nameb:#4cc38a;--focus:#6c9cf0;--done:#1b2433}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Noto Sans KR",system-ui,sans-serif}
+header{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+h1{font-size:18px;margin:0 8px 0 0}
+main{max-width:900px;margin:0 auto;padding:12px 16px}
+.help{color:var(--sub);font-size:14px}
+button,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:4px 10px;cursor:pointer}
+.row{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:8px 0}
+.row.focus{outline:2px solid var(--focus)}
+.row.done{background:var(--done)}
+.txt{font-size:20px;line-height:1.8;overflow-wrap:anywhere;user-select:text}
+.n{background:var(--name);border-bottom:2px solid var(--nameb);cursor:pointer;border-radius:3px}
+.meta{color:var(--sub);font-size:13px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px}
+</style>
+</head>
+<body>
+<header>
+  <h1>카톡 정답 달기</h1>
+  <b id="prog"></b>
+  <select id="flt"><option value="todo">미확인</option><option value="all">전체</option><option value="done">확인함</option></select>
+  <button id="save"><b>저장 (gold.json)</b></button>
+  <button id="loadb">불러오기</button><input type="file" id="load" accept=".json" hidden>
+</header>
+<main>
+  <p class="help">초록 = 이름으로 표시된 글자 (지금 파이프라인이 찾은 것). <b>틀렸으면 클릭해서 지우고</b>, <b>놓친 이름은 글자를 드래그해 고른 뒤 '이름 추가'(a 키)</b>.
+  다 맞으면 <b>확인</b>(Enter). 사람 이름·사람을 가리키는 별명은 모두 표시합니다(연예인 포함). 조사·호칭은 빼고 이름만: "민수야" → 민수, "민수 언니" → 민수, 성은 포함: "김민수".
+  단축키: j/k 이동, a 이름 추가, Enter 확인. 진행 상황은 이 브라우저에 자동 저장되지만 끝나면 꼭 <b>저장</b>을 누르세요.
+  대화 원문이 보이니 이 화면은 PC 에서만 보고 공유하지 마세요.</p>
+  <div id="list"></div>
+</main>
+<script>
+const D = /*__DATA__*/null, R = D.rows, KEY = "ksef_gold:" + D.seed + ":" + R.length;
+let st = {};
+try { st = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
+const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} };
+const esc = s => s.replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const spans = k => (st[k] && st[k].spans) || R[k].pre;
+let shown = [], focus = 0;
+
+function rowHtml(k) {
+  const r = R[k], sp = spans(k), t = r.text;
+  let html = "", pos = 0;
+  [...sp].sort((x, y) => x[0] - y[0]).forEach(([s, e], j) => {
+    for (let c = pos; c < s; c++) html += `<span data-c="${c}">${esc(t[c])}</span>`;
+    html += `<span class="n" data-s="${s}" title="클릭하면 지움">`;
+    for (let c = s; c < e; c++) html += `<span data-c="${c}">${esc(t[c])}</span>`;
+    html += "</span>";
+    pos = e;
+  });
+  for (let c = pos; c < t.length; c++) html += `<span data-c="${c}">${esc(t[c])}</span>`;
+  const done = st[k] && st[k].done;
+  return `<div class="row ${done ? "done" : ""}" data-k="${k}"><div class="txt">${html || "(빈 줄)"}</div>
+    <div class="meta">#${k + 1} · ${r.split === "dev" ? "조정용" : "최종 평가용"} · 이름 ${sp.length}개
+    <button data-act="add">이름 추가 (a)</button><button data-act="ok">${done ? "확인함 ✓" : "확인 (Enter)"}</button>
+    <button data-act="reset">처음 상태로</button></div></div>`;
+}
+function stats() {
+  const done = R.filter((_, k) => st[k] && st[k].done).length;
+  document.getElementById("prog").textContent = `확인 ${done} / ${R.length}`;
+}
+function render() {
+  const f = document.getElementById("flt").value;
+  shown = R.map((_, k) => k).filter(k => f === "all" || (f === "done") === !!(st[k] && st[k].done)).slice(0, 50);
+  document.getElementById("list").innerHTML = shown.map(rowHtml).join("") || "<p>해당 줄이 없습니다.</p>";
+  focus = Math.min(focus, Math.max(0, shown.length - 1)); mark(); stats();
+}
+function mark() { document.querySelectorAll(".row").forEach((r, n) => r.classList.toggle("focus", n === focus)); }
+function update(k) {
+  persist();
+  const el = document.querySelector(`.row[data-k="${k}"]`);
+  if (el) el.outerHTML = rowHtml(k);
+  mark(); stats();
+}
+function setSpans(k, sp) { st[k] = Object.assign({}, st[k], {spans: sp}); }
+function addFromSelection(k) {
+  const sel = getSelection();
+  if (!sel || sel.isCollapsed) { alert("이름 글자를 드래그해서 고른 뒤 누르세요."); return; }
+  const idx = n => { const el = (n.nodeType === 3 ? n.parentElement : n).closest("[data-c]"); return el ? +el.dataset.c : null; };
+  const row = (sel.anchorNode.nodeType === 3 ? sel.anchorNode.parentElement : sel.anchorNode).closest(".row");
+  if (!row || +row.dataset.k !== k) { alert("같은 줄 안에서 고르세요."); return; }
+  let s = idx(sel.anchorNode), e = idx(sel.focusNode);
+  if (s === null || e === null) return;
+  if (s > e) [s, e] = [e, s];
+  const t = R[k].text; e += 1;
+  while (s < e && /\s/.test(t[s])) s++;
+  while (e > s && /\s/.test(t[e - 1])) e--;
+  if (s >= e) return;
+  const sp = spans(k).filter(([x, y]) => y <= s || x >= e);
+  sp.push([s, e]);
+  setSpans(k, sp); sel.removeAllRanges(); update(k);
+}
+document.getElementById("list").addEventListener("click", ev => {
+  const row = ev.target.closest(".row"); if (!row) return;
+  const k = +row.dataset.k; focus = shown.indexOf(k); mark();
+  const n = ev.target.closest(".n");
+  if (n) { setSpans(k, spans(k).filter(([s]) => s !== +n.dataset.s)); update(k); return; }
+  const b = ev.target.closest("button"); if (!b) return;
+  if (b.dataset.act === "add") addFromSelection(k);
+  if (b.dataset.act === "ok") { st[k] = Object.assign({}, st[k], {spans: spans(k), done: !(st[k] && st[k].done)}); update(k); }
+  if (b.dataset.act === "reset") { delete st[k]; update(k); }
+});
+document.addEventListener("mousedown", ev => { if (ev.target.closest("button")) ev.preventDefault(); });  // 버튼을 눌러도 드래그 선택 유지
+document.addEventListener("keydown", ev => {
+  if (ev.target.matches("input,select")) return;
+  const rows = document.querySelectorAll(".row"); if (!rows.length) return;
+  if (ev.key === "j" || ev.key === "k") { focus = Math.max(0, Math.min(rows.length - 1, focus + (ev.key === "j" ? 1 : -1))); mark(); rows[focus].scrollIntoView({block: "center"}); }
+  const k = shown[focus];
+  if (ev.key === "a") { ev.preventDefault(); addFromSelection(k); }
+  if (ev.key === "Enter") {
+    ev.preventDefault();
+    st[k] = Object.assign({}, st[k], {spans: spans(k), done: true}); update(k);
+    if (focus < rows.length - 1) { focus++; mark(); document.querySelectorAll(".row")[focus].scrollIntoView({block: "center"}); }
+  }
+});
+document.getElementById("flt").onchange = render;
+document.getElementById("save").onclick = () => {
+  const lines = R.map((r, k) => ({i: r.i, h: r.h, split: r.split, done: !!(st[k] && st[k].done), spans: spans(k)}));
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({seed: D.seed, lines}, null, 1)], {type: "application/json"}));
+  a.download = "gold.json"; a.click();
+};
+document.getElementById("loadb").onclick = () => document.getElementById("load").click();
+document.getElementById("load").onchange = async ev => {
+  const f = ev.target.files[0]; if (!f) return;
+  const g = JSON.parse(await f.text()), byI = {};
+  (g.lines || []).forEach(l => byI[l.i + ":" + l.h] = l);
+  R.forEach((r, k) => { const l = byI[r.i + ":" + r.h]; if (l) st[k] = {spans: l.spans, done: l.done}; });
+  persist(); render();
+};
+render();
+</script>
+</body>
+</html>

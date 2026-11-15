@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""카톡 정답 세트 만들기: test 줄 일부에 사람이 직접 이름 위치를 표시한다 (NER·사전 성능을 공정하게 재는 기준).
+
+  python tools/gold_label.py --src C:\\ksef_data\\ksef_clean --abc C:\\ksef_data\\ksef_v5 --out C:\\ksef_data\\gold
+
+출력 (<out>, 저장소 밖에 둘 것):
+  gold_label.html  브라우저로 열어 줄마다 이름을 고치고 '확인' -> '저장' 으로 gold.json 다운로드
+현재 파이프라인(이름 사전 + NER)이 찾은 이름을 미리 칠해 두므로, 틀린 것만 고치면 된다.
+  - 칠해진 이름이 틀렸으면 클릭해서 지운다
+  - 놓친 이름은 마우스로 글자를 드래그해 고른 뒤 '이름 추가' (또는 a 키)
+줄마다 dev(조정용) / test(최종 평가용) 가 무작위로 정해진다. test 는 설정을 고르는 데 쓰지 말 것.
+gold.json 에는 줄 번호·글자 위치·줄 확인용 해시만 들어가고 대화 원문은 들어가지 않는다. html 에는 원문이 있으니 PC 에서만 볼 것.
+"""
+import argparse
+import hashlib
+import json
+import os
+import random
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from kakao_convert import align  # noqa: E402
+from make_abc import find_dir, read  # noqa: E402
+
+
+def line_hash(t):
+    return hashlib.sha1(t.encode("utf-8")).hexdigest()[:10]
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--src", required=True, help="정리된 원본 (오리지널 폴더가 있는 곳, 예: ksef_clean)")
+    ap.add_argument("--abc", required=True, help="현재 파이프라인 결과 (make_abc 출력, 예: ksef_v5) - 미리 칠할 이름")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--n", type=int, default=400, help="정답을 달 줄 수")
+    ap.add_argument("--name-ratio", type=float, default=0.6, help="이 중 현재 이름이 잡힌 줄의 비율 (나머지는 이름 없는 줄)")
+    ap.add_argument("--seed", type=int, default=0)
+    a = ap.parse_args()
+
+    A = read(os.path.join(find_dir(a.src, "오리지널"), "test.jsonl"))
+    A2 = read(os.path.join(find_dir(a.abc, "오리지널"), "test.jsonl"))
+    B = read(os.path.join(find_dir(a.abc, "제거"), "test.jsonl"))
+    if A != A2:
+        raise SystemExit("--src 와 --abc 의 오리지널 test 가 다릅니다. 같은 정리본으로 만든 결과를 주세요.")
+    pre = []
+    for x, y in zip(A, B):
+        sp = align(x, y) or []
+        pre.append([[s, e] for s, e, lab in sp if lab == "PER"])
+    rng = random.Random(a.seed)
+    pos = [i for i, t in enumerate(A) if pre[i] and t.strip()]
+    neg = [i for i, t in enumerate(A) if not pre[i] and len(t.strip()) >= 2]
+    n_pos = min(len(pos), int(a.n * a.name_ratio))
+    pick = rng.sample(pos, n_pos) + rng.sample(neg, min(len(neg), a.n - n_pos))
+    rng.shuffle(pick)
+    rows = [{"i": i, "h": line_hash(A[i]), "text": A[i], "pre": pre[i], "split": "dev" if k % 2 == 0 else "test"}
+            for k, i in enumerate(pick)]
+    os.makedirs(a.out, exist_ok=True)
+    tpl = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "gold_label_template.html"), encoding="utf-8").read()
+    data = json.dumps({"seed": a.seed, "rows": rows}, ensure_ascii=False).replace("</", "<\\/")
+    out = os.path.join(a.out, "gold_label.html")
+    open(out, "w", encoding="utf-8").write(tpl.replace("/*__DATA__*/null", data))
+    print(f"줄 {len(rows)}개 (현재 이름이 잡힌 줄 {n_pos}, 없는 줄 {len(rows) - n_pos}, dev/test 반반)")
+    print(f"저장: {out}  <- 브라우저로 열어 정답을 달고 '저장' (gold.json). 이 폴더는 어디에도 올리지 말 것")
+
+
+if __name__ == "__main__":
+    main()
