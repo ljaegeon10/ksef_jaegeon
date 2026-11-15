@@ -65,11 +65,11 @@ function rowHtml(k) {
 }
 function stats() {
   const done = R.filter((_, k) => st[k] && st[k].done).length;
-  document.getElementById("prog").textContent = `확인 ${done} / ${R.length}`;
+  document.getElementById("prog").textContent = `확인 ${done} / ${R.length} (남은 줄 ${R.length - done})`;
 }
 function render() {
   const f = document.getElementById("flt").value;
-  shown = R.map((_, k) => k).filter(k => f === "all" || (f === "done") === !!(st[k] && st[k].done)).slice(0, 50);
+  shown = R.map((_, k) => k).filter(k => f === "all" || (f === "done") === !!(st[k] && st[k].done));  // 한 화면에 전부 (스크롤)
   document.getElementById("list").innerHTML = shown.map(rowHtml).join("") || "<p>해당 줄이 없습니다.</p>";
   focus = Math.min(focus, Math.max(0, shown.length - 1)); mark(); stats();
 }
