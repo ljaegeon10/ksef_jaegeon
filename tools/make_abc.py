@@ -123,6 +123,7 @@ def main():
     ap.add_argument("--no-name-filter", action="store_true", help="채팅체 오탐 제거 규칙(ㅇㅃㄴ, 야야야 등)을 끈다")
     ap.add_argument("--pseudo-style", default="v2", choices=["v1", "v2"])
     ap.add_argument("--names", default=None, help="검수한 이름 사전 names.json (tools/name_candidates.py)")
+    ap.add_argument("--strict-names", action="store_true", help="--names 와 함께: 사전에 없는 NER 판단은 버린다 (정밀도 우선)")
     ap.add_argument("--reuse", default=None, help="기존 make_abc 출력 폴더: 오리지널·제거를 그대로 쓰고 치환만 새로 만든다")
     a = ap.parse_args()
     if not a.reuse and not (a.src and a.ner):
@@ -144,7 +145,7 @@ def main():
     src_dir = find_dir(a.src, "오리지널")
     splits = {s: read(os.path.join(src_dir, f"{s}.jsonl")) for s in ("train", "test")}
     name_dict = load_names(a.names) if a.names else None
-    det = Detector(ner, name_filter=not a.no_name_filter, names=name_dict)
+    det = Detector(ner, name_filter=not a.no_name_filter, names=name_dict, strict=a.strict_names)
     spans = {s: det.detect_many(t) for s, t in splits.items()}
 
     names = {t[x:y] for s in splits for t, sp in zip(splits[s], spans[s]) for x, y, lab in sp if lab == "PER"}

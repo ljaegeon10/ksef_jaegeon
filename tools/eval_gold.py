@@ -8,6 +8,8 @@
   NER 단독        모델 출력 그대로
   NER + 필터      채팅체 오탐 규칙(ㅇㅃㄴ, 야야야 …)을 거친 것
   NER + 사전      실제 파이프라인 (검수한 이름 사전 + NER + 필터, make_abc.py --names 와 같음)
+  NER + 사전(엄격) 사전에 없는(검수 안 된) NER 판단은 버림 (make_abc.py --names --strict-names 와 같음)
+--ner 의 경로는 모델 폴더면 되고, Hugging Face 캐시 폴더(models--소유자--이름/snapshots/<해시>)도 된다.
 점수: 이름 구간이 정답과 정확히 같을 때만 맞음(정확), 겹치기만 해도 맞음(겹침) 두 가지.
 --split dev 로 설정(ps_bias 등)을 고르고, test 는 마지막에 한 번만 잴 것. --sweep 은 dev 에서만 쓸 것.
 출력에는 숫자만 나오고 이름·대화는 나오지 않는다.
@@ -95,17 +97,20 @@ def main():
         label, path = item.split("=", 1) if "=" in item else (os.path.basename(item.rstrip("/\\")), item)
         ner = HFTagger({"person_labels": ["PS", "PER"], "ps_bias": a.ps_bias, "max_len": 256}, device)
         ner.load(path)
-        for b in ([0.0, 0.5, 1.0, 1.5, 2.0, 3.0] if a.sweep else [a.ps_bias]):
+        for b in ([-2.0, -1.0, -0.5, 0.0, 0.5, 1.0, 2.0] if a.sweep else [a.ps_bias]):  # 음수 = 이름을 덜 잡음(정밀도↑)
             ner.ps_bias = b
             raw = [[x for x in (strip(t, s, e) for s, e in sp) if x] for t, sp in zip(lines, ner.predict(lines))]
             filt = [[(s, e) for s, e in sp if not is_not_name(t[s:e])] for t, sp in zip(lines, raw)]
-            key = f"{label} ({ner.mode}" + (f", bias {b})" if a.sweep or b else ")")
+            key = f"{label} ({ner.mode}" + (f", bias {b:+.1f})" if a.sweep or b else ")")
             res[f"{key} NER 단독"] = score(gold, raw)
             res[f"{key} NER + 필터"] = score(gold, filt)
             if names:
                 det = Detector(Fixed(raw), names=names)
                 pipe = [[(s, e) for s, e, lab in sp if lab == "PER"] for sp in det.detect_many(lines)]
                 res[f"{key} NER + 사전"] = score(gold, pipe)
+                det = Detector(Fixed(raw), names=names, strict=True)
+                pipe = [[(s, e) for s, e, lab in sp if lab == "PER"] for sp in det.detect_many(lines)]
+                res[f"{key} NER + 사전(엄격)"] = score(gold, pipe)
         del ner
         if device.startswith("cuda"):
             torch.cuda.empty_cache()
