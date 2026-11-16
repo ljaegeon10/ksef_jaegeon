@@ -208,6 +208,11 @@ def main():
                     det = Detector(Fixed(raws[x]), names=names, ner2=Fixed(raws[y]), unreviewed=mode, ambiguous_by=amb)
                     pipe = [[(s, e) for s, e, lab in sp if lab == "PER"] for sp in det.detect_many(lines)]
                     res[f"[격자] 애매 단어는 {kor[amb]} 확인 · {title}"] = score(gold, pipe)
+            for tag, nv in variants[1:]:  # 자동 애매 처리 × 더 정확한 둘째 모델이 확인 (첫 비교는 '둘 중 하나' 기준이라 효과가 가려졌음)
+                for mode, title in (("agree", "사전에 없는 것은 합의"), ("drop", "사전에 없는 것은 버림")):
+                    det = Detector(Fixed(raws[x]), names=nv, ner2=Fixed(raws[y]), unreviewed=mode, ambiguous_by="second")
+                    pipe = [[(s, e) for s, e, lab in sp if lab == "PER"] for sp in det.detect_many(lines)]
+                    res[f"[격자] 애매 단어는 {y} 확인 · {title}{tag}"] = score(gold, pipe)
     elif names and len(variants) > 1 and not a.sweep:
         for label, raw in raws.items():
             for tag, nv in variants[1:]:
