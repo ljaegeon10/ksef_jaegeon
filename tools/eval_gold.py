@@ -129,6 +129,11 @@ def main():
     ap.add_argument("--amb-by", default="either", choices=["either", "both", "first", "second"],
                     help="--pair 합의 방식에서 '애매' 단어를 지우는 조건 (--errors 분석에도 쓰임)")
     ap.add_argument("--errors", default=None, help="틀린 곳을 원인별로 모은 html 경로 (--pair 첫 조합의 합의 방식 기준)")
+    ap.add_argument("--fp-to-not-names", default=None,
+                    help="'오탐: 사전에 없는 것을 NER 이 이름으로 봄' 으로 분류된 문자열을 사전의 '아님'에 추가한 새 names.json 경로. "
+                         "이름이 아닌 것을 사람이 확인한 뒤에만 쓸 것 (dev 전용, 원본 사전은 덮어쓰지 않음)")
+    ap.add_argument("--expect", type=int, default=None,
+                    help="--fp-to-not-names 와 함께: 그 원인의 오탐 개수가 이 값일 때만 진행 (사람이 확인한 개수와 같은지 검사)")
     ap.add_argument("--device", default=None)
     ap.add_argument("--out", default=None, help="결과 json 경로")
     a = ap.parse_args()
@@ -225,14 +230,30 @@ def main():
     for k, v in res.items():
         print(f"{k:<{w}}  {v['P']:>7.3f} {v['R']:>6.3f} {v['F1']:>6.3f}  |  {v['P_overlap']:>7.3f} {v['R_overlap']:>6.3f} "
               f"{v['F1_overlap']:>6.3f}  | {v['pred']}")
-    if a.errors and analysis:
+    if (a.errors or a.fp_to_not_names) and analysis:
         title, pipe, nv = analysis
         cats, items = analyze(lines, gold, pipe, nv)
         print(f"\n틀린 곳 원인 ({title}, {a.split})")
         for c, n in sorted(cats.items(), key=lambda z: (z[0][:2], -z[1])):
             print(f"  {c}: {n}")
-        write_errors(a.errors, items, f"{title} · {a.split}")
-        print(f"저장: {a.errors} (실제 대화가 들어 있음, PC 에서만 볼 것)")
+        if a.errors:
+            write_errors(a.errors, items, f"{title} · {a.split}")
+            print(f"저장: {a.errors} (실제 대화가 들어 있음, PC 에서만 볼 것)")
+        if a.fp_to_not_names:
+            if a.split != "dev":
+                raise SystemExit("--fp-to-not-names 는 --split dev 에서만 쓰세요")
+            if os.path.abspath(a.fp_to_not_names) == os.path.abspath(a.names):
+                raise SystemExit("원본 사전을 덮어쓰지 않도록 다른 경로를 주세요")
+            fp = [t[s:e] for c, t, s, e in items if c == "오탐: 사전에 없는 것을 NER 이 이름으로 봄"]
+            if a.expect is not None and len(fp) != a.expect:
+                raise SystemExit(f"이 원인의 오탐이 {len(fp)}개라서 중단합니다 (확인한 개수 {a.expect}개와 다름). "
+                                 f"사람이 확인한 것과 같은 명령(--pair, --amb-by)으로 다시 실행하세요")
+            d = json.load(open(a.names, encoding="utf-8"))
+            before = set(d.get("not_names", []))
+            d["not_names"] = sorted(before | set(fp))
+            d["names"] = [x for x in d.get("names", []) if x not in set(fp)]
+            json.dump(d, open(a.fp_to_not_names, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+            print(f"\n'아님'에 추가: 오탐 {len(fp)}개 (서로 다른 문자열 {len(set(fp) - before)}개 새로 추가) -> {a.fp_to_not_names}")
     if a.out:
         json.dump({"split": a.split, "lines": len(rows), "results": res}, open(a.out, "w", encoding="utf-8"),
                   ensure_ascii=False, indent=1)
