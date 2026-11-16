@@ -42,6 +42,16 @@ def load_names(path):
     return {k: set(d.get(k, [])) for k in ("names", "ambiguous", "not_names")}
 
 
+def promote_ambiguous(names, cands_path, thresh):
+    """사전의 '이름' 중, 전체 데이터에서 NER 이 이름이라고 본 비율(ner_hits / 등장 횟수)이 thresh 미만인 것을 '애매'로 옮긴다.
+    NER 이 대부분의 자리에서 이름이 아니라고 보는 문자열은 일반 단어로도 쓰일 가능성이 크다 -> NER 이 확인한 자리만 지운다.
+    cands_path: tools/name_candidates.py 의 candidates.json (정답 없이 데이터 전체에서 센 값이라 평가셋을 보지 않는다)."""
+    c = {x["text"]: x for x in json.load(open(cands_path, encoding="utf-8"))["candidates"]}
+    moved = {n for n in names["names"] if n in c and c[n]["total"] and c[n]["ner_hits"] / c[n]["total"] < thresh}
+    return {"names": names["names"] - moved, "ambiguous": names["ambiguous"] | moved,
+            "not_names": names["not_names"]}, len(moved)
+
+
 class Detector:
     """정규식(구조화 PII) + 이름. 겹치면 정규식 > 이름 사전 > NER 순서로 우선.
 
