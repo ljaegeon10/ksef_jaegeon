@@ -25,7 +25,7 @@ import sys
 import unicodedata
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from pipeline.pii import Detector, Pseudonymizer, apply, load_names, load_or_create_secret  # noqa: E402
+from pipeline.pii import Detector, Pseudonymizer, apply, load_names, load_or_create_secret, promote_ambiguous  # noqa: E402
 
 TAGS = {"PER": "[NAME]", "EMAIL": "[EMAIL]", "PHONE": "[PHONE]", "RRN": "[RRN]"}
 
@@ -124,6 +124,9 @@ def main():
     ap.add_argument("--pseudo-style", default="v2", choices=["v1", "v2"])
     ap.add_argument("--names", default=None, help="검수한 이름 사전 names.json (tools/name_candidates.py)")
     ap.add_argument("--strict-names", action="store_true", help="--names 와 함께: 사전에 없는 NER 판단은 버린다 (정밀도 우선)")
+    ap.add_argument("--cands", default=None, help="name_candidates.py 의 candidates.json (--auto-amb 용)")
+    ap.add_argument("--auto-amb", type=float, default=None,
+                    help="사전 이름 중 NER 이 이름이라고 본 비율이 이 값 미만이면 '애매'로 옮긴다 (eval_gold.py 로 dev 에서 고른 값)")
     ap.add_argument("--ner2", default=None, help="두 번째 NER (--names 와 함께). 애매한 단어는 둘 중 하나만 찾아도 지운다")
     ap.add_argument("--ps-bias2", type=float, default=0.0)
     ap.add_argument("--unreviewed", default=None, choices=["keep", "drop", "agree"],
@@ -149,6 +152,12 @@ def main():
     src_dir = find_dir(a.src, "오리지널")
     splits = {s: read(os.path.join(src_dir, f"{s}.jsonl")) for s in ("train", "test")}
     name_dict = load_names(a.names) if a.names else None
+    auto_moved = None
+    if name_dict and a.auto_amb is not None:
+        if not a.cands:
+            ap.error("--auto-amb 에는 --cands 가 필요합니다")
+        name_dict, auto_moved = promote_ambiguous(name_dict, a.cands, a.auto_amb)
+        print(f"자동 애매: 사전 이름 {auto_moved}개를 '애매'로 옮김 (기준 {a.auto_amb})")
     ner2 = None
     if a.ner2:
         ner2 = HFTagger({"person_labels": ["PS", "PER"], "ps_bias": a.ps_bias2, "max_len": 256}, device)
@@ -162,7 +171,8 @@ def main():
     pseudo = Pseudonymizer(load_or_create_secret(os.path.join(a.out, "secret.key")), names, a.pseudo_style)
 
     stats = {"ner": a.ner, "ps_bias": a.ps_bias, "ner2": a.ner2, "ps_bias2": a.ps_bias2 if a.ner2 else None,
-             "unreviewed": det.unrev, "pseudo_style": a.pseudo_style, "lines": {}, "detected": {}}
+             "unreviewed": det.unrev, "auto_amb": a.auto_amb, "auto_amb_moved": auto_moved,
+             "pseudo_style": a.pseudo_style, "lines": {}, "detected": {}}
     for s in ("train", "test"):  # train 부터 처리 -> 가명 배정 순서 고정
         texts, sp = splits[s], spans[s]
         write(os.path.join(a.out, "오리지널", f"{s}.jsonl"), texts)

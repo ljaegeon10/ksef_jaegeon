@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gold_label import line_hash  # noqa: E402
 from make_abc import find_dir, read  # noqa: E402
 from pipeline.name_filter import is_not_name  # noqa: E402
-from pipeline.pii import Detector, load_names  # noqa: E402
+from pipeline.pii import Detector, load_names, promote_ambiguous  # noqa: E402
 
 
 def strip(t, s, e):
@@ -54,6 +54,53 @@ def score(gold, pred):
             "gold": ng, "pred": npd}
 
 
+def analyze(lines, gold, pred, nd):
+    """틀린 곳을 원인별로 나눈다 -> (원인별 개수, [(원인, 줄, 시작, 끝)])."""
+    from collections import Counter
+    cats, items = Counter(), []
+    for t, g, p in zip(lines, gold, pred):
+        g, p = set(map(tuple, g)), set(map(tuple, p))
+        for s, e in sorted(p - g):
+            x = t[s:e]
+            if any(s < y and x0 < e for x0, y in g):
+                c = "오탐: 이름 범위가 어긋남"
+            elif x in nd["names"]:
+                c = "오탐: 사전 이름인데 이 문장에서는 이름이 아님"
+            elif x in nd["ambiguous"]:
+                c = "오탐: 애매 단어를 NER 이 이름으로 봄"
+            else:
+                c = "오탐: 사전에 없는 것을 NER 이 이름으로 봄"
+            cats[c] += 1
+            items.append((c, t, s, e))
+        for s, e in sorted(g - p):
+            x = t[s:e]
+            if any(s < y and x0 < e for x0, y in p):
+                c = "놓침: 이름 범위가 어긋남"
+            elif x in nd["not_names"]:
+                c = "놓침: 사전에서 '아님'으로 분류된 이름"
+            elif x in nd["ambiguous"]:
+                c = "놓침: 애매 단어인데 NER 이 안 잡음"
+            elif x in nd["names"]:
+                c = "놓침: 사전 이름인데 안 잡힘"
+            else:
+                c = "놓침: 사전에 없고 NER 도 놓침 (또는 한 모델만 찾음)"
+            cats[c] += 1
+            items.append((c, t, s, e))
+    return cats, items
+
+
+def write_errors(path, items, title):
+    import html as H
+    by = {}
+    for c, t, s, e in items:
+        by.setdefault(c, []).append(f"<li>{H.escape(t[:s])}<mark>{H.escape(t[s:e])}</mark>{H.escape(t[e:])}</li>")
+    body = "".join(f"<h2>{H.escape(c)} ({len(v)})</h2><ul>{''.join(v)}</ul>" for c, v in sorted(by.items()))
+    open(path, "w", encoding="utf-8").write(
+        f"<!doctype html><meta charset=utf-8><title>틀린 곳</title><style>body{{font:16px/1.7 sans-serif;max-width:900px;"
+        f"margin:auto;padding:16px}}mark{{background:#ffd9a8}}h2{{font-size:18px}}</style><h1>{H.escape(title)}</h1>"
+        f"<p>주황 = 틀린 자리. 실제 대화가 보이니 PC 에서만 볼 것.</p>{body}")
+
+
 class Fixed:
     """이미 계산한 NER 결과를 Detector 에 넘기기 위한 껍데기."""
     def __init__(self, spans):
@@ -74,6 +121,10 @@ def main():
     ap.add_argument("--sweep", action="store_true", help="dev 에서 ps_bias 0~3 을 바꿔 가며 잰다")
     ap.add_argument("--pair", default=None, help="두 NER 을 합친 방식도 잰다: 주모델+보조모델 (예: v4+v2, --ner 의 이름으로). "
                                                  "합집합 = 둘 중 하나라도 찾으면, 합의 = 검수 안 된 것은 둘 다 찾을 때만")
+    ap.add_argument("--cands", default=None, help="name_candidates.py 의 candidates.json (--auto-amb 용)")
+    ap.add_argument("--auto-amb", default=None,
+                    help="쉼표로 기준값: 사전 이름 중 NER 이 이름이라고 본 비율이 기준 미만이면 '애매'로 옮겨서 잰다 (예: 0.3,0.5,0.7)")
+    ap.add_argument("--errors", default=None, help="틀린 곳을 원인별로 모은 html 경로 (--pair 첫 조합의 합의 방식 기준)")
     ap.add_argument("--device", default=None)
     ap.add_argument("--out", default=None, help="결과 json 경로")
     a = ap.parse_args()
@@ -93,6 +144,16 @@ def main():
     gold = [[tuple(s) for s in r["spans"]] for r in rows]
     names = load_names(a.names) if a.names else None
     print(f"정답 {len(rows)}줄 ({a.split}), 정답 이름 {sum(map(len, gold))}개")
+    variants = [("", names)]
+    if a.auto_amb:
+        th = [float(x) for x in a.auto_amb.split(",")]
+        if len(th) > 1 and a.split != "dev":
+            ap.error("--auto-amb 기준값 여러 개 비교는 --split dev 에서만 (test 에는 고른 값 하나만)")
+        if not (a.cands and names):
+            ap.error("--auto-amb 에는 --cands 와 --names 가 필요합니다")
+        for t in th:
+            nv, k = promote_ambiguous(names, a.cands, t)
+            variants.append((f" [자동 애매 <{t} · {k}개]", nv))
 
     res, raws = {}, {}
     for item in a.ner.split(","):
@@ -118,19 +179,39 @@ def main():
         if device.startswith("cuda"):
             torch.cuda.empty_cache()
 
+    analysis = None
     if a.pair and names and not a.sweep:
-        for pr in a.pair.split(","):
+        for n_pr, pr in enumerate(a.pair.split(",")):
             x, y = pr.split("+")
-            for mode, title in (("keep", "합집합"), ("agree", "합의")):
-                det = Detector(Fixed(raws[x]), names=names, ner2=Fixed(raws[y]), unreviewed=mode)
+            for tag, nv in variants:
+                for mode, title in (("keep", "합집합"), ("agree", "합의")):
+                    if tag and mode == "keep":
+                        continue
+                    det = Detector(Fixed(raws[x]), names=nv, ner2=Fixed(raws[y]), unreviewed=mode)
+                    pipe = [[(s, e) for s, e, lab in sp if lab == "PER"] for sp in det.detect_many(lines)]
+                    res[f"{x}+{y} 두 모델 {title} + 사전{tag}"] = score(gold, pipe)
+                    if n_pr == 0 and mode == "agree":
+                        analysis = (f"{x}+{y} 합의 + 사전{tag}", pipe, nv)  # 마지막 변형(자동 애매 기준값)을 분석
+    elif names and len(variants) > 1 and not a.sweep:
+        for label, raw in raws.items():
+            for tag, nv in variants[1:]:
+                det = Detector(Fixed(raw), names=nv)
                 pipe = [[(s, e) for s, e, lab in sp if lab == "PER"] for sp in det.detect_many(lines)]
-                res[f"{x}+{y} 두 모델 {title} + 사전"] = score(gold, pipe)
+                res[f"{label} NER + 사전{tag}"] = score(gold, pipe)
 
     w = max(len(k) for k in res)
     print(f"\n{'':<{w}}  {'정확 P':>7} {'R':>6} {'F1':>6}  |  {'겹침 P':>7} {'R':>6} {'F1':>6}  | 예측 수")
     for k, v in res.items():
         print(f"{k:<{w}}  {v['P']:>7.3f} {v['R']:>6.3f} {v['F1']:>6.3f}  |  {v['P_overlap']:>7.3f} {v['R_overlap']:>6.3f} "
               f"{v['F1_overlap']:>6.3f}  | {v['pred']}")
+    if a.errors and analysis:
+        title, pipe, nv = analysis
+        cats, items = analyze(lines, gold, pipe, nv)
+        print(f"\n틀린 곳 원인 ({title}, {a.split})")
+        for c, n in sorted(cats.items(), key=lambda z: (z[0][:2], -z[1])):
+            print(f"  {c}: {n}")
+        write_errors(a.errors, items, f"{title} · {a.split}")
+        print(f"저장: {a.errors} (실제 대화가 들어 있음, PC 에서만 볼 것)")
     if a.out:
         json.dump({"split": a.split, "lines": len(rows), "results": res}, open(a.out, "w", encoding="utf-8"),
                   ensure_ascii=False, indent=1)
