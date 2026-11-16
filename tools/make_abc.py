@@ -129,6 +129,8 @@ def main():
                     help="사전 이름 중 NER 이 이름이라고 본 비율이 이 값 미만이면 '애매'로 옮긴다 (eval_gold.py 로 dev 에서 고른 값)")
     ap.add_argument("--ner2", default=None, help="두 번째 NER (--names 와 함께). 애매한 단어는 둘 중 하나만 찾아도 지운다")
     ap.add_argument("--ps-bias2", type=float, default=0.0)
+    ap.add_argument("--amb-by", default="either", choices=["either", "both", "first", "second"],
+                    help="--ner2 와 함께: '애매' 단어를 지우는 조건 (둘 중 하나 / 둘 다 / 첫 NER / 두 번째 NER)")
     ap.add_argument("--unreviewed", default=None, choices=["keep", "drop", "agree"],
                     help="사전에 없는 NER 판단: keep 그대로 씀(--ner2 가 있으면 합집합) / drop 버림 / agree 두 NER 이 모두 찾은 것만")
     ap.add_argument("--reuse", default=None, help="기존 make_abc 출력 폴더: 오리지널·제거를 그대로 쓰고 치환만 새로 만든다")
@@ -164,14 +166,14 @@ def main():
         ner2.load(a.ner2)
         print(f"NER2: {a.ner2} (입력 방식 {ner2.mode}, ps_bias {a.ps_bias2})")
     det = Detector(ner, name_filter=not a.no_name_filter, names=name_dict, strict=a.strict_names, ner2=ner2,
-                   unreviewed=a.unreviewed)
+                   unreviewed=a.unreviewed, ambiguous_by=a.amb_by)
     spans = {s: det.detect_many(t) for s, t in splits.items()}
 
     names = {t[x:y] for s in splits for t, sp in zip(splits[s], spans[s]) for x, y, lab in sp if lab == "PER"}
     pseudo = Pseudonymizer(load_or_create_secret(os.path.join(a.out, "secret.key")), names, a.pseudo_style)
 
     stats = {"ner": a.ner, "ps_bias": a.ps_bias, "ner2": a.ner2, "ps_bias2": a.ps_bias2 if a.ner2 else None,
-             "unreviewed": det.unrev, "auto_amb": a.auto_amb, "auto_amb_moved": auto_moved,
+             "unreviewed": det.unrev, "amb_by": det.amb_by, "auto_amb": a.auto_amb, "auto_amb_moved": auto_moved,
              "pseudo_style": a.pseudo_style, "lines": {}, "detected": {}}
     for s in ("train", "test"):  # train 부터 처리 -> 가명 배정 순서 고정
         texts, sp = splits[s], spans[s]

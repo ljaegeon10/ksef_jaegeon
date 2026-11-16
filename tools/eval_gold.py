@@ -124,10 +124,16 @@ def main():
     ap.add_argument("--cands", default=None, help="name_candidates.py 의 candidates.json (--auto-amb 용)")
     ap.add_argument("--auto-amb", default=None,
                     help="쉼표로 기준값: 사전 이름 중 NER 이 이름이라고 본 비율이 기준 미만이면 '애매'로 옮겨서 잰다 (예: 0.3,0.5,0.7)")
+    ap.add_argument("--grid", action="store_true",
+                    help="--pair 첫 조합으로 '애매 단어 기준'(둘 중 하나/둘 다/첫 모델/둘째 모델) × '사전에 없는 것'(합의/버림)을 모두 잰다 (dev 전용)")
+    ap.add_argument("--amb-by", default="either", choices=["either", "both", "first", "second"],
+                    help="--pair 합의 방식에서 '애매' 단어를 지우는 조건 (--errors 분석에도 쓰임)")
     ap.add_argument("--errors", default=None, help="틀린 곳을 원인별로 모은 html 경로 (--pair 첫 조합의 합의 방식 기준)")
     ap.add_argument("--device", default=None)
     ap.add_argument("--out", default=None, help="결과 json 경로")
     a = ap.parse_args()
+    if a.grid and a.split != "dev":
+        ap.error("--grid 는 --split dev 에서만 쓰세요")
     if a.sweep and a.split != "dev":
         ap.error("--sweep 은 --split dev 에서만 쓰세요 (test 로 설정을 고르면 점수가 부풀려짐)")
 
@@ -187,11 +193,21 @@ def main():
                 for mode, title in (("keep", "합집합"), ("agree", "합의")):
                     if tag and mode == "keep":
                         continue
-                    det = Detector(Fixed(raws[x]), names=nv, ner2=Fixed(raws[y]), unreviewed=mode)
+                    det = Detector(Fixed(raws[x]), names=nv, ner2=Fixed(raws[y]), unreviewed=mode,
+                                   ambiguous_by=a.amb_by if mode == "agree" else "either")
                     pipe = [[(s, e) for s, e, lab in sp if lab == "PER"] for sp in det.detect_many(lines)]
-                    res[f"{x}+{y} 두 모델 {title} + 사전{tag}"] = score(gold, pipe)
+                    amb_tag = f" (애매: {a.amb_by})" if mode == "agree" and a.amb_by != "either" else ""
+                    res[f"{x}+{y} 두 모델 {title} + 사전{tag}{amb_tag}"] = score(gold, pipe)
                     if n_pr == 0 and mode == "agree":
                         analysis = (f"{x}+{y} 합의 + 사전{tag}", pipe, nv)  # 마지막 변형(자동 애매 기준값)을 분석
+        if a.grid:
+            x, y = a.pair.split(",")[0].split("+")
+            kor = {"either": "둘 중 하나", "both": "둘 다", "first": x, "second": y}
+            for amb in ("either", "both", "first", "second"):
+                for mode, title in (("agree", "사전에 없는 것은 합의"), ("drop", "사전에 없는 것은 버림")):
+                    det = Detector(Fixed(raws[x]), names=names, ner2=Fixed(raws[y]), unreviewed=mode, ambiguous_by=amb)
+                    pipe = [[(s, e) for s, e, lab in sp if lab == "PER"] for sp in det.detect_many(lines)]
+                    res[f"[격자] 애매 단어는 {kor[amb]} 확인 · {title}"] = score(gold, pipe)
     elif names and len(variants) > 1 and not a.sweep:
         for label, raw in raws.items():
             for tag, nv in variants[1:]:

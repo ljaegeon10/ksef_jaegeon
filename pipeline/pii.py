@@ -63,17 +63,21 @@ class Detector:
         keep   채팅체 필터만 거쳐 그대로 쓴다 (기본, 재현율 우선)
         drop   버린다 (strict=True 와 같음, 정밀도 우선)
         agree  두 NER(ner, ner2)이 모두 이름이라고 한 것만 쓴다 (둘의 절충)
+    ambiguous_by: '애매' 단어를 지우는 조건 (either / both / first / second, ner2 가 있을 때만 의미 있음)
     ner2(두 번째 NER)를 주면 '애매' 단어는 둘 중 하나만 이름이라고 해도 잡는다. keep 에서는 두 모델의 합집합이 된다.
     """
 
     def __init__(self, ner=None, name_miss_rate=0.0, seed=0, name_filter=True, names=None, strict=False,
-                 ner2=None, unreviewed=None):
+                 ner2=None, unreviewed=None, ambiguous_by="either"):
         """name_miss_rate: 탐지된 인명을 확률적으로 놓치게 하는 '시뮬레이션' 변수(기본 0).
         NER 성능이 낮을 때의 유출 위험을 민감도 분석하기 위한 것이며, 실제 NER 성능 측정과는 별개다."""
         self.ner = ner
         self.ner2 = ner2
         self.unrev = unreviewed or ("drop" if strict else "keep")
         assert self.unrev in ("keep", "drop", "agree") and (self.unrev != "agree" or ner2 is not None)
+        # '애매' 단어를 누가 이름이라고 해야 지우나: either 둘 중 하나 / both 둘 다 / first 첫 모델 / second 두 번째 모델
+        self.amb_by = ambiguous_by if ner2 is not None else "first"
+        assert self.amb_by in ("either", "both", "first", "second")
         self.miss = name_miss_rate
         self.rng = random.Random(seed)
         self.name_filter = name_filter  # 채팅체 오탐(ㅇㅃㄴ, 야야야, 헐 ...) 제거 규칙 (pipeline/name_filter.py)
@@ -132,6 +136,10 @@ class Detector:
                     st["ner_dropped_not_name"] += 1
                     continue
                 if self.names and x in self.ambiguous:
+                    by1, by2 = hit(s, e, first_only), hit(s, e, ner_b)
+                    if not {"either": by1 or by2, "both": by1 and by2, "first": by1, "second": by2}[self.amb_by]:
+                        st["ner_dropped_ambiguous"] = st.get("ner_dropped_ambiguous", 0) + 1
+                        continue
                     st["ner_kept_ambiguous"] += 1
                 elif self.name_filter and is_not_name(x):
                     self.filtered += 1
