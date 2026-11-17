@@ -21,3 +21,4 @@ gold.json
 gold_label.html
 errors*.html
 gold_revise.html
+*.log
