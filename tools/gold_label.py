@@ -35,6 +35,9 @@ def main():
     ap.add_argument("--n", type=int, default=400, help="정답을 달 줄 수")
     ap.add_argument("--name-ratio", type=float, default=0.6, help="이 중 현재 이름이 잡힌 줄의 비율 (나머지는 이름 없는 줄)")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--revise", default=None,
+                    help="이미 단 gold.json 을 다시 보는 모드: 정답과 --abc 파이프라인이 다른 줄만 '미확인'으로 두고 나머지는 확인된 상태로 연다. "
+                         "저장하면 전체 줄이 들어간 새 gold.json 이 나온다 (같은 줄·같은 dev/test)")
     a = ap.parse_args()
 
     A = read(os.path.join(find_dir(a.src, "오리지널"), "test.jsonl"))
@@ -46,6 +49,24 @@ def main():
     for x, y in zip(A, B):
         sp = align(x, y) or []
         pre.append([[s, e] for s, e, lab in sp if lab == "PER"])
+    if a.revise:
+        g = json.load(open(a.revise, encoding="utf-8"))
+        rows = []
+        for r in g["lines"]:
+            if r["i"] >= len(A) or line_hash(A[r["i"]]) != r["h"]:
+                raise SystemExit("--revise 의 정답 줄이 --src 의 test 와 맞지 않습니다")
+            t, gs, ps = A[r["i"]], sorted(map(tuple, r["spans"])), sorted(map(tuple, pre[r["i"]]))
+            rows.append({"i": r["i"], "h": r["h"], "text": t, "pre": [list(x) for x in gs], "split": r["split"],
+                         "done0": r["done"] and gs == ps, "hint": ", ".join(t[s:e] for s, e in ps) if gs != ps else ""})
+        os.makedirs(a.out, exist_ok=True)
+        tpl = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "gold_label_template.html"), encoding="utf-8").read()
+        data = json.dumps({"seed": a.seed, "mode": "revise", "rows": rows}, ensure_ascii=False).replace("</", "<\\/")
+        out = os.path.join(a.out, "gold_revise.html")
+        open(out, "w", encoding="utf-8").write(tpl.replace("/*__DATA__*/null", data))
+        n = sum(not r["done0"] for r in rows)
+        print(f"다시 볼 줄 {n}개 / 전체 {len(rows)}줄 (정답과 파이프라인이 다른 줄)")
+        print(f"저장: {out}  <- '미확인' 줄만 고치고 '저장' (새 gold.json). 이 폴더는 어디에도 올리지 말 것")
+        return
     rng = random.Random(a.seed)
     pos = [i for i, t in enumerate(A) if pre[i] and t.strip()]
     neg = [i for i, t in enumerate(A) if not pre[i] and len(t.strip()) >= 2]

@@ -32,13 +32,14 @@ button,select{font:inherit;color:inherit;background:var(--card);border:1px solid
 </header>
 <main>
   <p class="help">초록 = 이름으로 표시된 글자 (지금 파이프라인이 찾은 것). <b>틀렸으면 클릭해서 지우고</b>, <b>놓친 이름은 글자를 드래그해 고른 뒤 '이름 추가'(a 키)</b>.
-  다 맞으면 <b>확인</b>(Enter). 사람 이름·사람을 가리키는 별명은 모두 표시합니다(연예인 포함). 조사·호칭은 빼고 이름만: "민수야" → 민수, "민수 언니" → 민수, 성은 포함: "김민수".
+  다 맞으면 <b>확인</b>(Enter). 사람 이름·사람을 가리키는 별명은 모두 표시합니다(연예인 포함, <b>한글로 쓴 외국인 이름도 이름</b>). 가게·브랜드·제품·지명은 이름이 아닙니다. 조사·호칭은 빼고 이름만: "민수야" → 민수, "민수 언니" → 민수, 성은 포함: "김민수".
   단축키: j/k 이동, a 이름 추가, Enter 확인. 진행 상황은 이 브라우저에 자동 저장되지만 끝나면 꼭 <b>저장</b>을 누르세요.
   대화 원문이 보이니 이 화면은 PC 에서만 보고 공유하지 마세요.</p>
   <div id="list"></div>
 </main>
 <script>
-const D = /*__DATA__*/null, R = D.rows, KEY = "ksef_gold:" + D.seed + ":" + R.length;
+const D = /*__DATA__*/null, R = D.rows, KEY = "ksef_gold:" + (D.mode || "") + D.seed + ":" + R.length;
+const isDone = k => st[k] ? !!st[k].done : !!R[k].done0;  // 다시 보기 모드: 처음부터 확인된 줄은 done0
 let st = {};
 try { st = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
 const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} };
@@ -57,19 +58,20 @@ function rowHtml(k) {
     pos = e;
   });
   for (let c = pos; c < t.length; c++) html += `<span data-c="${c}">${esc(t[c])}</span>`;
-  const done = st[k] && st[k].done;
+  const done = isDone(k);
   return `<div class="row ${done ? "done" : ""}" data-k="${k}"><div class="txt">${html || "(빈 줄)"}</div>
+    ${r.hint ? `<div class="meta">파이프라인이 이름으로 본 것: <b>${esc(r.hint)}</b></div>` : ""}
     <div class="meta">#${k + 1} · ${r.split === "dev" ? "조정용" : "최종 평가용"} · 이름 ${sp.length}개
     <button data-act="add">이름 추가 (a)</button><button data-act="ok">${done ? "확인함 ✓" : "확인 (Enter)"}</button>
     <button data-act="reset">처음 상태로</button></div></div>`;
 }
 function stats() {
-  const done = R.filter((_, k) => st[k] && st[k].done).length;
+  const done = R.filter((_, k) => isDone(k)).length;
   document.getElementById("prog").textContent = `확인 ${done} / ${R.length} (남은 줄 ${R.length - done})`;
 }
 function render() {
   const f = document.getElementById("flt").value;
-  shown = R.map((_, k) => k).filter(k => f === "all" || (f === "done") === !!(st[k] && st[k].done));  // 한 화면에 전부 (스크롤)
+  shown = R.map((_, k) => k).filter(k => f === "all" || (f === "done") === isDone(k));  // 한 화면에 전부 (스크롤)
   document.getElementById("list").innerHTML = shown.map(rowHtml).join("") || "<p>해당 줄이 없습니다.</p>";
   focus = Math.min(focus, Math.max(0, shown.length - 1)); mark(); stats();
 }
@@ -105,7 +107,7 @@ document.getElementById("list").addEventListener("click", ev => {
   if (n) { setSpans(k, spans(k).filter(([s]) => s !== +n.dataset.s)); update(k); return; }
   const b = ev.target.closest("button"); if (!b) return;
   if (b.dataset.act === "add") addFromSelection(k);
-  if (b.dataset.act === "ok") { st[k] = Object.assign({}, st[k], {spans: spans(k), done: !(st[k] && st[k].done)}); update(k); }
+  if (b.dataset.act === "ok") { st[k] = Object.assign({}, st[k], {spans: spans(k), done: !isDone(k)}); update(k); }
   if (b.dataset.act === "reset") { delete st[k]; update(k); }
 });
 document.addEventListener("mousedown", ev => { if (ev.target.closest("button")) ev.preventDefault(); });  // 버튼을 눌러도 드래그 선택 유지
@@ -123,7 +125,7 @@ document.addEventListener("keydown", ev => {
 });
 document.getElementById("flt").onchange = render;
 document.getElementById("save").onclick = () => {
-  const lines = R.map((r, k) => ({i: r.i, h: r.h, split: r.split, done: !!(st[k] && st[k].done), spans: spans(k)}));
+  const lines = R.map((r, k) => ({i: r.i, h: r.h, split: r.split, done: isDone(k), spans: spans(k)}));
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([JSON.stringify({seed: D.seed, lines}, null, 1)], {type: "application/json"}));
   a.download = "gold.json"; a.click();
