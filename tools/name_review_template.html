@@ -57,7 +57,7 @@ textarea{width:100%;min-height:60px;background:var(--card);border:1px solid var(
 </main>
 <script>
 const DATA = /*__DATA__*/null;
-const C = DATA.candidates, KEY = "ksef_name_review:" + DATA.meta.src;
+const C = DATA.candidates, BASE = DATA.meta.base || null, KEY = "ksef_name_review:" + DATA.meta.src + (BASE ? ":rest:" + DATA.meta.rest_of : "");
 let st = {dec: {}, manual: ""};
 try { st = Object.assign(st, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch (e) {}
 const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} };
@@ -123,13 +123,17 @@ document.addEventListener("keydown", e => {
   if (l && rows[focus]) { setLabel(+rows[focus].dataset.i, l); const n = document.querySelectorAll(".row"); if (focus < n.length - 1) { focus++; mark(); n[focus].scrollIntoView({block: "center"}); } }
 });
 $("flt").onchange = render; $("q").oninput = render; $("sort").onchange = render;
+if (BASE) document.querySelector(".help").insertAdjacentHTML("afterbegin",
+  `<b>남은 후보만 검수하는 화면</b>입니다 (기존 사전 ${DATA.meta.rest_of}: 이름 ${BASE.names.length} · 애매 ${BASE.ambiguous.length} · 아님 ${BASE.not_names.length}개에 이어서). 저장하면 기존 사전과 합쳐진 names.json 이 나옵니다.<br>`);
 $("manual").value = st.manual || ""; $("manual").oninput = e => { st.manual = e.target.value; persist(); };
 $("bulk").onclick = () => { let n = 0; C.forEach(c => { if (c.filter && !st.dec[c.text]?.l) { st.dec[c.text] = {l: "not"}; n++; } }); persist(); render(); alert(`${n}개를 '아님'으로 표시했습니다.`); };
 $("save").onclick = () => {
   const out = {names: new Set(), ambiguous: new Set(), not_names: new Set()};
   const key = {name: "names", amb: "ambiguous", not: "not_names"};
-  C.forEach(c => { const d = st.dec[c.text]; if (!d?.l) return; const v = (d.edit || c.text).trim(); if (v) out[key[d.l]].add(v); if (d.l !== "not" && v !== c.text) out.not_names.add(c.text); });
-  (st.manual || "").split(/[,\n]/).map(s => s.trim()).filter(Boolean).forEach(s => out.names.add(s));
+  if (BASE) Object.keys(out).forEach(k => (BASE[k] || []).forEach(s => out[k].add(s)));  // 기존 사전에 이어서 (새 결정이 우선)
+  const put = (k, v) => { Object.values(out).forEach(S => S.delete(v)); out[k].add(v); };
+  C.forEach(c => { const d = st.dec[c.text]; if (!d?.l) return; const v = (d.edit || c.text).trim(); if (v) put(key[d.l], v); if (d.l !== "not" && v !== c.text && !out.names.has(c.text) && !out.ambiguous.has(c.text)) out.not_names.add(c.text); });
+  (st.manual || "").split(/[,\n]/).map(s => s.trim()).filter(Boolean).forEach(s => put("names", s));
   out.not_names.forEach(s => { if (out.names.has(s) || out.ambiguous.has(s)) out.not_names.delete(s); });
   const res = {names: [...out.names].sort(), ambiguous: [...out.ambiguous].sort(), not_names: [...out.not_names].sort(),
     reviewed: C.filter(c => st.dec[c.text]?.l).length, candidates: C.length, manual: (st.manual || "").split(/[,\n]/).filter(s => s.trim()).length};

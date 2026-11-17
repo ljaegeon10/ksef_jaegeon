@@ -58,6 +58,59 @@ def decode_tags(text, tags):
     return spans
 
 
+def spans_from_tokens(t, offs, tok_tags):
+    """토큰 태그(0/1/2) -> 글자 태그 -> 이름 span. 한 토큰이 여러 글자면 첫 글자만 B, 나머지는 I."""
+    tags = [0] * len(t)
+    for (s0, e0), tg in zip(offs, tok_tags):
+        if e0 <= s0:
+            continue
+        first = True
+        for c in range(s0, e0):
+            if not t[c].isspace():
+                tags[c] = tg if (first or tg == 0) else 2
+                first = False
+    return decode_tags(t, tags)
+
+
+class AvgTagger:
+    """두(여러) 문장 단위 NER 의 토큰별 인명 확률을 평균 내어 판단한다.
+    '둘 다 이름이라고 할 때만'(합의)보다 부드러운 결합: 한 모델이 확신하고 다른 모델이 애매하면 이름으로 볼 수 있다.
+    thresh: 평균 인명 확률(B+I)이 이 값 이상인 토큰을 이름으로 본다 (낮추면 재현율↑, 높이면 정밀도↑)."""
+
+    def __init__(self, taggers, thresh=0.5, weights=None):
+        self.taggers, self.thresh = taggers, thresh
+        self.weights = weights or [1.0] * len(taggers)
+        self.mode = "sentence"
+        self._cache = None
+
+    def probs(self, lines):
+        key = id(lines), len(lines)
+        if self._cache and self._cache[0] == key:
+            return self._cache[1]
+        per = [t.token_probs(lines) for t in self.taggers]
+        tot = sum(self.weights)
+        out = []
+        for k in range(len(lines)):
+            offs = per[0][k][0]
+            if any(p[k][0] != offs for p in per[1:]):
+                raise ValueError("두 모델의 토크나이저가 달라 확률을 평균 낼 수 없습니다 (같은 기반 모델이어야 함)")
+            avg = [[sum(w * p[k][1][n][c] for w, p in zip(self.weights, per)) / tot for c in range(3)]
+                   for n in range(len(offs))]
+            out.append((offs, avg))
+        self._cache = (key, out)
+        return out
+
+    def predict(self, lines):
+        out = []
+        for t, (offs, pr) in zip(lines, self.probs(lines)):
+            if not t.strip():
+                out.append([])
+                continue
+            tags = [(1 if pb >= pi else 2) if pb + pi >= self.thresh else 0 for _, pb, pi in pr]
+            out.append(spans_from_tokens(t, offs, tags))
+        return out
+
+
 def entity_f1(gold, pred):
     """gold/pred: 줄별 span 리스트. 엔티티 단위 exact match."""
     tp = fp = fn = 0
@@ -235,15 +288,32 @@ class HFTagger:
             offs = enc.pop("offset_mapping").tolist()
             logits = self._logits(enc)
             for j, t in enumerate(b):
-                tags = [0] * len(t)
-                for pos, (s0, e0) in enumerate(offs[j]):
-                    tg = self._tag(id2[logits[j][pos]]) if e0 > s0 else 0
-                    first = True
-                    for c in range(s0, e0):
-                        if not t[c].isspace():
-                            tags[c] = tg if (first or tg == 0) else 2
-                            first = False
-                out.append(decode_tags(t, tags) if lines[i + j].strip() else [])
+                tok_tags = [self._tag(id2[logits[j][pos]]) for pos in range(len(offs[j]))]
+                out.append(spans_from_tokens(t, offs[j], tok_tags) if lines[i + j].strip() else [])
+        return out
+
+    @torch.no_grad()
+    def token_probs(self, lines):
+        """문장 단위 모델의 토큰별 (O, 인명 시작 B, 인명 안쪽 I) 확률. 반환: 줄마다 (offsets, [[pO, pB, pI], ...]).
+        ps_bias 는 적용하지 않는다 (확률 평균은 AvgTagger 의 기준값으로 조절)."""
+        if self.mode != "sentence":
+            raise ValueError("확률 평균은 문장 단위(sentence) 모델만 지원합니다")
+        self.model.eval()
+        id2 = self.model.config.id2label
+        b_ids = [i for i, n in id2.items() if n.startswith("B-") and n[2:] in self.person]
+        i_ids = [i for i, n in id2.items() if n.startswith("I-") and n[2:] in self.person]
+        out = []
+        for i in range(0, len(lines), 32):
+            b = [t if t.strip() else " " for t in lines[i:i + 32]]
+            enc = self.tok(b, truncation=True, max_length=self.max_len, padding=True,
+                           return_offsets_mapping=True, return_tensors="pt")
+            offs = enc.pop("offset_mapping").tolist()
+            pr = self.model(**{k: v.to(self.device) for k, v in enc.items()}).logits.float().softmax(-1)
+            pb, pi = pr[..., b_ids].sum(-1), pr[..., i_ids].sum(-1)
+            tri = torch.stack([1 - pb - pi, pb, pi], -1).cpu().tolist()
+            for j in range(len(b)):
+                n = len(offs[j])
+                out.append((offs[j], tri[j][:n]))
         return out
 
     def save(self, d):
