@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""마스킹 확인용 웹 화면: 직접 넣은 문장을 A 방식과 B 방식으로 비식별화한 결과를 나란히 본다 (이 PC 에서만 열림).
+"""최종 비식별화 모델 확인용 웹 화면: 직접 넣은 문장에서 찾은 개인정보와 마스킹·가명 치환 결과를 본다 (이 PC 에서만 열림).
 
-  python tools/mask_demo.py --names C:\\ksef_data\\names\\names.json --a-ner ./ner_v2_chat --b-ner ./ner_v4_clean
-  python tools/mask_demo.py ... --cli          # 브라우저 대신 터미널
+  python tools/mask_demo.py --names C:\\ksef_data\\names\\names_v2.json --a-ner ./ner_v2_chat --b-ner ./ner_v5_mix2
+  python tools/mask_demo.py ... --cli                       # 브라우저 대신 터미널
+  python tools/mask_demo.py ... --columns final,nodict,a     # 보여 줄 칸 고르기
 
-  A 방식  ner_v2_chat + 이름 사전 (기본 모드, 판단 기준 0)     = 지금 ksef_v5 를 만든 방식 (재현율 우선)
-  B 방식  ner_v4_clean + 이름 사전 (엄격 모드, 판단 기준 +0.5)  = test F1 0.901 조합 (정밀도 우선)
-  합친 방식  두 모델 + 이름 사전: 사전 이름은 항상, 애매한 단어는 둘 중 하나만 찾아도, 사전에 없는 것은 두 모델이 모두 찾을 때만
-
-각 방식마다: 찾은 개인정보 표시(사전 / NER / 정규식 구분), 마스킹 결과(B 데이터 방식), 가명 치환 결과(C 데이터 방식, 가명 v2).
+칸 (--columns, 기본 final,nodict):
+  final   최종 방식: 두 NER(a, b) + 이름 사전. 사전 이름은 항상, 애매한 단어는 두 모델이 모두 이름이라고 할 때,
+          사전에 없는 것은 두 모델이 모두 찾을 때만 (= C 데이터를 만든 make_abc --ner a --ner2 b --unreviewed agree --amb-by both)
+  nodict  사전 없이 두 NER 만 (처음 보는 대화에서 어떻게 동작하는지 보기)
+  a       a NER + 사전 (기본 모드, 재현율 우선)
+  b       b NER + 사전 (엄격 모드, 정밀도 우선)
+각 칸마다: 찾은 개인정보 표시(사전 / NER / 정규식 구분), 마스킹 결과(B 데이터 방식), 가명 치환 결과(C 데이터 방식, 가명 v2).
 가명은 이 화면 전용 임시 키로 만든다(실제 데이터의 secret.key 를 쓰지 않으므로 실제 데이터의 가명과 다르다).
 입력한 문장은 저장하지 않는다. 화면에 실제 이름이 보일 수 있으니 공유하지 말 것.
 """
@@ -52,11 +55,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--names", required=True, help="검수한 이름 사전 names.json")
     ap.add_argument("--a-ner", default="./ner_v2_chat")
-    ap.add_argument("--b-ner", default="./ner_v4_clean")
+    ap.add_argument("--b-ner", default="./ner_v5_mix2")
     ap.add_argument("--a-bias", type=float, default=0.0)
-    ap.add_argument("--b-bias", type=float, default=0.5)
+    ap.add_argument("--b-bias", type=float, default=0.0)
+    ap.add_argument("--columns", default="final,nodict", help="쉼표로: final, nodict, a, b")
     ap.add_argument("--port", type=int, default=7864)
     ap.add_argument("--cli", action="store_true")
+    ap.add_argument("--open", action="store_true", help="화면이 뜨면 브라우저를 자동으로 연다")
     ap.add_argument("--device", default=None)
     a = ap.parse_args()
 
@@ -73,11 +78,21 @@ def main():
         taggers[side].load(path)
     na, nb = os.path.basename(a.a_ner.rstrip("/\\")), os.path.basename(a.b_ner.rstrip("/\\"))
     new_ps = lambda: Pseudonymizer(key, names["names"], style="v2")
-    sides = {"A": (Detector(taggers["A"], names=names), new_ps()),
-             "B": (Detector(taggers["B"], names=names, strict=True), new_ps()),
-             "합침": (Detector(taggers["B"], names=names, ner2=taggers["A"], unreviewed="agree"), new_ps())}
-    title = {"A": f"A 방식 · {na} + 사전 (기본)", "B": f"B 방식 · {nb} + 사전 (엄격)",
-             "합침": "합친 방식 · 두 모델 + 사전 (검수 안 된 것은 둘 다 찾을 때만)"}
+    empty = {"names": set(), "ambiguous": set(), "not_names": set()}
+    make = {
+        "final": (f"최종 · {na}+{nb} 합의 + 사전",
+                  lambda: Detector(taggers["A"], names=names, ner2=taggers["B"], unreviewed="agree", ambiguous_by="both")),
+        "nodict": (f"사전 없이 · {na}+{nb} 합의",
+                   lambda: Detector(taggers["A"], names=empty, ner2=taggers["B"], unreviewed="agree", ambiguous_by="both")),
+        "a": (f"{na} + 사전 (기본)", lambda: Detector(taggers["A"], names=names)),
+        "b": (f"{nb} + 사전 (엄격)", lambda: Detector(taggers["B"], names=names, strict=True)),
+    }
+    cols = [c.strip() for c in a.columns.split(",") if c.strip()]
+    bad = [c for c in cols if c not in make]
+    if bad:
+        ap.error(f"모르는 칸: {bad} (final, nodict, a, b 중에서)")
+    sides = {c: (make[c][1](), new_ps()) for c in cols}
+    title = {c: make[c][0] for c in cols}
 
     if a.cli:
         print("문장을 입력하세요 (빈 줄이나 /q 로 종료).")
@@ -108,7 +123,7 @@ def main():
         return out
 
     with gr.Blocks(title="마스킹 확인") as ui:
-        gr.Markdown("문장을 넣으면 두 방식이 찾은 개인정보와 마스킹·가명 치환 결과를 보여 줍니다. "
+        gr.Markdown("문장을 넣으면 각 방식이 찾은 개인정보와 마스킹·가명 치환 결과를 보여 줍니다. "
                     "색: 초록 = 이름 사전, 파랑 = NER 판단, 주황 = 정규식(전화·이메일 등). "
                     "입력은 저장하지 않으며, 가명은 이 화면 전용 임시 키로 만듭니다. 화면을 공유하지 마세요.")
         inp = gr.Textbox(label="문장 (여러 줄 가능)", lines=3, placeholder=EXAMPLES[0])
@@ -122,7 +137,7 @@ def main():
         gr.Examples(EXAMPLES, inp)
         btn.click(run, inp, outs)
         inp.submit(run, inp, outs)
-    ui.launch(server_name="127.0.0.1", server_port=a.port, share=False)
+    ui.launch(server_name="127.0.0.1", server_port=a.port, share=False, inbrowser=a.open)
 
 
 if __name__ == "__main__":
