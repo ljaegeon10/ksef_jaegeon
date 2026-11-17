@@ -35,23 +35,36 @@ def strip(t, s, e):
     return s, s + len(x.strip())
 
 
-def score(gold, pred):
-    """gold, pred: 줄마다 (시작, 끝) 리스트. 정확 일치와 겹침 일치 P/R/F1."""
-    tp = ng = npd = otp_p = otp_g = 0
-    for g, p in zip(gold, pred):
-        g, p = set(map(tuple, g)), set(map(tuple, p))
-        ng += len(g)
-        npd += len(p)
-        tp += len(g & p)
-        otp_p += sum(any(s < y and x < e for x, y in g) for s, e in p)
-        otp_g += sum(any(s < y and x < e for x, y in p) for s, e in g)
+WEIGHTS = None  # --strata-abc: 줄마다 '이 줄이 대표하는 전체 데이터의 줄 수' (층별 표본 보정)
 
+
+def score(gold, pred):
+    """gold, pred: 줄마다 (시작, 끝) 리스트. 정확 일치와 겹침 일치 P/R/F1.
+    WEIGHTS 가 있으면 전체 데이터 기준 추정치(wP, wR, wF1)도 함께 낸다."""
     def f(pr, rc):
         return 2 * pr * rc / (pr + rc) if pr + rc else 0.0
+
+    def count(ws):
+        tp = ng = npd = otp_p = otp_g = 0.0
+        for g, p, w in zip(gold, pred, ws):
+            g, p = set(map(tuple, g)), set(map(tuple, p))
+            ng += w * len(g)
+            npd += w * len(p)
+            tp += w * len(g & p)
+            otp_p += w * sum(any(s < y and x < e for x, y in g) for s, e in p)
+            otp_g += w * sum(any(s < y and x < e for x, y in p) for s, e in g)
+        return tp, ng, npd, otp_p, otp_g
+
+    tp, ng, npd, otp_p, otp_g = count([1] * len(gold))
     P, Rc = tp / max(1, npd), tp / max(1, ng)
     oP, oR = otp_p / max(1, npd), otp_g / max(1, ng)
-    return {"P": P, "R": Rc, "F1": f(P, Rc), "P_overlap": oP, "R_overlap": oR, "F1_overlap": f(oP, oR),
-            "gold": ng, "pred": npd}
+    r = {"P": P, "R": Rc, "F1": f(P, Rc), "P_overlap": oP, "R_overlap": oR, "F1_overlap": f(oP, oR),
+         "gold": int(ng), "pred": int(npd)}
+    if WEIGHTS is not None:
+        tp, ng, npd, _, _ = count(WEIGHTS)
+        wP, wR = tp / max(1e-9, npd), tp / max(1e-9, ng)
+        r.update({"wP": wP, "wR": wR, "wF1": f(wP, wR)})
+    return r
 
 
 def analyze(lines, gold, pred, nd):
@@ -134,6 +147,9 @@ def main():
                          "이름이 아닌 것을 사람이 확인한 뒤에만 쓸 것 (dev 전용, 원본 사전은 덮어쓰지 않음)")
     ap.add_argument("--expect", type=int, default=None,
                     help="--fp-to-not-names 와 함께: 그 원인의 오탐 개수가 이 값일 때만 진행 (사람이 확인한 개수와 같은지 검사)")
+    ap.add_argument("--strata-abc", default=None,
+                    help="정답 달기 화면을 만들 때 쓴 --abc 폴더. 정답 표본은 '이름이 미리 잡힌 줄'을 일부러 많이 뽑았으므로, "
+                         "그 비율을 되돌려 전체 데이터 기준 정밀도·재현율을 추정한다 (가중 열)")
     ap.add_argument("--device", default=None)
     ap.add_argument("--out", default=None, help="결과 json 경로")
     a = ap.parse_args()
@@ -155,6 +171,19 @@ def main():
     gold = [[tuple(s) for s in r["spans"]] for r in rows]
     names = load_names(a.names) if a.names else None
     print(f"정답 {len(rows)}줄 ({a.split}), 정답 이름 {sum(map(len, gold))}개")
+    if a.strata_abc:
+        global WEIGHTS
+        from kakao_convert import align
+        A2 = read(os.path.join(find_dir(a.strata_abc, "오리지널"), "test.jsonl"))
+        B2 = read(os.path.join(find_dir(a.strata_abc, "제거"), "test.jsonl"))
+        if A2 != lines_all:
+            raise SystemExit("--strata-abc 의 오리지널 test 가 --src 와 다릅니다")
+        pos = [any(lab == "PER" for *_, lab in (align(x, y) or [])) and x.strip() != "" for x, y in zip(A2, B2)]
+        N = {True: sum(pos), False: sum(1 for t, p in zip(A2, pos) if not p and len(t.strip()) >= 2)}
+        n = {True: sum(pos[r["i"]] for r in rows), False: sum(not pos[r["i"]] for r in rows)}
+        WEIGHTS = [N[pos[r["i"]]] / max(1, n[pos[r["i"]]]) for r in rows]
+        print(f"층별 보정: 전체에서 이름이 미리 잡힌 줄 {N[True]} / 안 잡힌 줄 {N[False]}, "
+              f"표본에서 각각 {n[True]} / {n[False]}줄 -> 한 줄이 각각 {N[True] / max(1, n[True]):.1f} / {N[False] / max(1, n[False]):.1f}줄을 대표")
     variants = [("", names)]
     if a.auto_amb:
         th = [float(x) for x in a.auto_amb.split(",")]
@@ -226,10 +255,12 @@ def main():
                 res[f"{label} NER + 사전{tag}"] = score(gold, pipe)
 
     w = max(len(k) for k in res)
-    print(f"\n{'':<{w}}  {'정확 P':>7} {'R':>6} {'F1':>6}  |  {'겹침 P':>7} {'R':>6} {'F1':>6}  | 예측 수")
+    wh = f"  |  {'가중 P':>7} {'R':>6} {'F1':>6}" if WEIGHTS is not None else ""
+    print(f"\n{'':<{w}}  {'정확 P':>7} {'R':>6} {'F1':>6}  |  {'겹침 P':>7} {'R':>6} {'F1':>6}  | 예측 수{wh}")
     for k, v in res.items():
+        wv = f"  |  {v['wP']:>7.3f} {v['wR']:>6.3f} {v['wF1']:>6.3f}" if "wP" in v else ""
         print(f"{k:<{w}}  {v['P']:>7.3f} {v['R']:>6.3f} {v['F1']:>6.3f}  |  {v['P_overlap']:>7.3f} {v['R_overlap']:>6.3f} "
-              f"{v['F1_overlap']:>6.3f}  | {v['pred']}")
+              f"{v['F1_overlap']:>6.3f}  | {v['pred']:>5}{wv}")
     if (a.errors or a.fp_to_not_names) and analysis:
         title, pipe, nv = analysis
         cats, items = analyze(lines, gold, pipe, nv)
