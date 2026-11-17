@@ -45,6 +45,8 @@ def main():
     ap.add_argument("--ner", help="NER 모델 폴더/허브 id, 쉼표로 여러 개 (많을수록 후보를 덜 놓침)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--ps-bias", type=float, default=0.0)
+    ap.add_argument("--splits", default="train,test",
+                    help="후보를 모을 부분 (새 데이터를 정답 test 로도 쓸 때는 train 만: 정답 줄을 보고 사전을 만들지 않도록)")
     ap.add_argument("--device", default=None)
     ap.add_argument("--html-only", action="store_true", help="NER 없이 <out>/candidates.json 으로 검수 html 만 다시 만든다")
     a = ap.parse_args()
@@ -59,7 +61,7 @@ def main():
     import torch
     from pipeline.ner import HFTagger
     device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
-    lines = [t for s in ("train", "test") for t in read(os.path.join(find_dir(a.src, "오리지널"), f"{s}.jsonl"))]
+    lines = [t for s in a.splits.split(",") for t in read(os.path.join(find_dir(a.src, "오리지널"), f"{s.strip()}.jsonl"))]
     pii = [regex_spans(t) for t in lines]
 
     hits = defaultdict(lambda: defaultdict(set))  # 후보 -> 줄 번호 -> {(시작, 모델)}
