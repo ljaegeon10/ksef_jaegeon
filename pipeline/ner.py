@@ -84,7 +84,7 @@ class AvgTagger:
         self._cache = None
 
     def probs(self, lines):
-        key = id(lines), len(lines)
+        key = list(lines)  # 내용으로 비교 (id 는 해제된 리스트의 주소가 재사용될 수 있음)
         if self._cache and self._cache[0] == key:
             return self._cache[1]
         per = [t.token_probs(lines) for t in self.taggers]

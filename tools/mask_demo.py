@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """최종 비식별화 모델 확인용 웹 화면: 직접 넣은 문장에서 찾은 개인정보와 마스킹·가명 치환 결과를 본다 (이 PC 에서만 열림).
 
-  python tools/mask_demo.py --names C:\\ksef_data\\names\\names_v2.json --a-ner ./ner_v2_chat --b-ner ./ner_v5_mix2
+  python tools/mask_demo.py --names C:\\ksef_data\\names\\names_v3.json --a-ner ./ner_v2_chat --b-ner ./ner_v5_mix2
   python tools/mask_demo.py ... --cli                       # 브라우저 대신 터미널
   python tools/mask_demo.py ... --columns final,nodict,a     # 보여 줄 칸 고르기
 
 칸 (--columns, 기본 final,nodict):
-  final   최종 방식: 두 NER(a, b) + 이름 사전. 사전 이름은 항상, 애매한 단어는 두 모델이 모두 이름이라고 할 때,
-          사전에 없는 것은 두 모델이 모두 찾을 때만 (= C 데이터를 만든 make_abc --ner a --ner2 b --unreviewed agree --amb-by both)
-  nodict  사전 없이 두 NER 만 (처음 보는 대화에서 어떻게 동작하는지 보기)
+  final   최종 방식: 이름 사전 + 두 NER(a, b) 확률 평균. 사전 이름은 항상, 애매한 단어는 두 모델의 평균 인명 확률이
+          기준(--avg-thresh, 기본 0.6) 이상일 때, 사전에 없는 것은 버림
+          (= C 데이터를 만든 make_abc --ner a --ner2 b --avg-thresh 0.6 --strict-names)
+  agree   이전 최종 방식: 사전 + 두 NER 합의 (사전에 없는 것은 두 모델이 모두 찾을 때만)
+  nodict  사전 없이 두 NER 확률 평균만 (처음 보는 대화에서 어떻게 동작하는지 보기)
   a       a NER + 사전 (기본 모드, 재현율 우선)
   b       b NER + 사전 (엄격 모드, 정밀도 우선)
 각 칸마다: 찾은 개인정보 표시(사전 / NER / 정규식 구분), 마스킹 결과(B 데이터 방식), 가명 치환 결과(C 데이터 방식, 가명 v2).
@@ -58,7 +60,8 @@ def main():
     ap.add_argument("--b-ner", default="./ner_v5_mix2")
     ap.add_argument("--a-bias", type=float, default=0.0)
     ap.add_argument("--b-bias", type=float, default=0.0)
-    ap.add_argument("--columns", default="final,nodict", help="쉼표로: final, nodict, a, b")
+    ap.add_argument("--avg-thresh", type=float, default=0.6, help="두 NER 확률 평균의 기준값 (eval_gold 로 고른 값)")
+    ap.add_argument("--columns", default="final,nodict", help="쉼표로: final, agree, nodict, a, b")
     ap.add_argument("--port", type=int, default=7864)
     ap.add_argument("--cli", action="store_true")
     ap.add_argument("--open", action="store_true", help="화면이 뜨면 브라우저를 자동으로 연다")
@@ -66,7 +69,7 @@ def main():
     a = ap.parse_args()
 
     import torch
-    from pipeline.ner import HFTagger
+    from pipeline.ner import AvgTagger, HFTagger
     device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
     names = load_names(a.names)
     exact = sorted((n for n in names["names"] if len(n) >= 2), key=len, reverse=True)
@@ -79,18 +82,21 @@ def main():
     na, nb = os.path.basename(a.a_ner.rstrip("/\\")), os.path.basename(a.b_ner.rstrip("/\\"))
     new_ps = lambda: Pseudonymizer(key, names["names"], style="v2")
     empty = {"names": set(), "ambiguous": set(), "not_names": set()}
+    avg = lambda: AvgTagger([taggers["A"], taggers["B"]], a.avg_thresh)
     make = {
-        "final": (f"최종 · {na}+{nb} 합의 + 사전",
+        "final": (f"최종 · 사전 + {na}·{nb} 확률 평균 {a.avg_thresh:g} (엄격)",
+                  lambda: Detector(avg(), names=names, strict=True)),
+        "agree": (f"이전 · {na}+{nb} 합의 + 사전",
                   lambda: Detector(taggers["A"], names=names, ner2=taggers["B"], unreviewed="agree", ambiguous_by="both")),
-        "nodict": (f"사전 없이 · {na}+{nb} 합의",
-                   lambda: Detector(taggers["A"], names=empty, ner2=taggers["B"], unreviewed="agree", ambiguous_by="both")),
+        "nodict": (f"사전 없이 · {na}·{nb} 확률 평균 {a.avg_thresh:g}",
+                   lambda: Detector(avg(), names=empty)),
         "a": (f"{na} + 사전 (기본)", lambda: Detector(taggers["A"], names=names)),
         "b": (f"{nb} + 사전 (엄격)", lambda: Detector(taggers["B"], names=names, strict=True)),
     }
     cols = [c.strip() for c in a.columns.split(",") if c.strip()]
     bad = [c for c in cols if c not in make]
     if bad:
-        ap.error(f"모르는 칸: {bad} (final, nodict, a, b 중에서)")
+        ap.error(f"모르는 칸: {bad} (final, agree, nodict, a, b 중에서)")
     sides = {c: (make[c][1](), new_ps()) for c in cols}
     title = {c: make[c][0] for c in cols}
 
