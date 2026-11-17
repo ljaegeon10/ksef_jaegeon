@@ -54,10 +54,11 @@ ap.add_argument("--max-eval", type=int, default=None, help="디버그용: 검증
 ap.add_argument("--eval-only", default=None, help="학습 없이 이 모델(경로/허브 id)을 평가")
 ap.add_argument("--chat-aug", type=int, default=0, help="학습에 섞을 채팅체 합성 문장 수 (0 이면 KLUE 만)")
 ap.add_argument("--chat-eval", type=int, default=1000, help="채팅체 합성 평가 문장 수")
-ap.add_argument("--kakao", default=None, help="make_abc.py 출력 폴더 (오리지널/제거): 실제 카톡을 학습·평가에 사용")
+ap.add_argument("--kakao", default=None, help="make_abc.py 출력 폴더 (오리지널/제거), 쉼표로 여러 개: 대화 데이터를 학습에 사용 "
+                                          "(train 줄만 학습, 첫 폴더의 test 줄로 평가)")
 ap.add_argument("--kakao-share", type=float, default=0.2, help="학습 데이터 중 카톡 줄 비율 상한")
 ap.add_argument("--kakao-neg-ratio", type=float, default=1.0, help="이름 있는 줄 1개당 이름 없는 줄 수")
-ap.add_argument("--kakao-names", default=None, help="검수한 이름 사전 names.json: 사전만으로 카톡 라벨을 만든다")
+ap.add_argument("--kakao-names", default=None, help="검수한 이름 사전 names.json, --kakao 폴더마다 쉼표로: 사전만으로 라벨을 만든다")
 ap.add_argument("--gold", default=None, help="사람이 단 카톡 정답 gold.json (tools/gold_label.py): dev/test 점수 기록")
 a = ap.parse_args()
 
@@ -78,48 +79,49 @@ if a.chat_aug:  # 학습용과 평가용은 다른 시드 (같은 문장이 겹�
     ds["train"] = concatenate_datasets([ds["train"], aug]).shuffle(seed=a.seed)
 ds["chat"] = Dataset.from_list(chat_ner.make(a.chat_eval, label2id, seed=10_000 + a.seed), features=feats)
 kakao_info = None
-if a.kakao:
+KAKAO_DIRS = [x.strip() for x in (a.kakao or "").split(",") if x.strip()]
+if KAKAO_DIRS:
     import random
+    import re
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools"))
     from kakao_convert import align
     from make_abc import find_dir, read
-
-    import re
     from pipeline.pii import load_names, regex_spans
-    nd = load_names(a.kakao_names) if a.kakao_names else None
-    if nd:
-        exact = sorted((n for n in nd["names"] if len(n) >= 2), key=len, reverse=True)
-        name_rx = re.compile("|".join(map(re.escape, exact))) if exact else None
-        amb = nd["ambiguous"] | {n for n in nd["names"] if len(n) < 2}
-        not_rx = re.compile("|".join(map(re.escape, sorted(nd["not_names"], key=len, reverse=True)))) if nd["not_names"] else None
+    name_files = [x.strip() for x in (a.kakao_names or "").split(",")] if a.kakao_names else []
+    if name_files and len(name_files) != len(KAKAO_DIRS):
+        ap.error("--kakao-names 는 --kakao 폴더 수와 같은 개수로 (쉼표로) 주세요")
     kakao_skipped = {"ambiguous": 0, "unreviewed": 0}
+    rng = random.Random(a.seed)
 
-    def dict_spans(x, sp):
-        """사전 라벨: 사전 이름 위치. 애매한 단어나 사전에 없는 NER 판단이 섞인 줄은 None (학습에서 뺌)."""
-        if any(m in x for m in amb):
-            kakao_skipped["ambiguous"] += 1
-            return None
-        pii = regex_spans(x)
-        hits = [(m.start(), m.end(), "PER") for m in name_rx.finditer(x)
-                if not any(m.start() < e and s < m.end() for s, e, _ in pii)] if name_rx else []
-        if any(lab == "PER" and not any(s0 < e and s < e0 for s, e, _ in hits) for s0, e0, lab in sp):
-            kakao_skipped["unreviewed"] += 1
-            return None
-        return hits
-
-    def kakao_rows(split, use_dict=False):
-        A = read(os.path.join(find_dir(a.kakao, "오리지널"), f"{split}.jsonl"))
-        B = read(os.path.join(find_dir(a.kakao, "제거"), f"{split}.jsonl"))
-        assert len(A) == len(B), f"{split}: 오리지널 {len(A)}줄, 제거 {len(B)}줄"
+    def kakao_rows(d, split, names_path=None):
+        """한 데이터 폴더(make_abc 출력)의 줄 -> (이름 있는 줄, 어려운 오답 줄 + 나머지 이름 없는 줄)."""
+        nd = load_names(names_path) if names_path else None
+        if nd:
+            exact = sorted((n for n in nd["names"] if len(n) >= 2), key=len, reverse=True)
+            name_rx = re.compile("|".join(map(re.escape, exact))) if exact else None
+            amb = nd["ambiguous"] | {n for n in nd["names"] if len(n) < 2}
+            not_rx = (re.compile("|".join(map(re.escape, sorted(nd["not_names"], key=len, reverse=True))))
+                      if nd["not_names"] else None)
+        A = read(os.path.join(find_dir(d, "오리지널"), f"{split}.jsonl"))
+        B = read(os.path.join(find_dir(d, "제거"), f"{split}.jsonl"))
+        assert len(A) == len(B), f"{d} {split}: 오리지널 {len(A)}줄, 제거 {len(B)}줄"
         pos, neg, hard = [], [], []
         for x, y in zip(A, B):
             sp = align(x, y)
             if sp is None or not x.strip():
                 continue
-            if use_dict:
-                sp = dict_spans(x, sp)
-                if sp is None:
+            if nd:  # 사전 라벨: 사전 이름 위치. 애매한 단어나 검수 안 된 NER 판단이 섞인 줄은 뺀다
+                if any(m in x for m in amb):
+                    kakao_skipped["ambiguous"] += 1
                     continue
+                pii = regex_spans(x)
+                hits = [(m.start(), m.end(), "PER") for m in name_rx.finditer(x)
+                        if not any(m.start() < e and s < m.end() for s, e, _ in pii)] if name_rx else []
+                if any(lab == "PER" and x[s0:e0].strip() not in nd["not_names"]  # '아님'으로 확인된 것은 검수된 오답
+                       and not any(s0 < e and s < e0 for s, e, _ in hits) for s0, e0, lab in sp):
+                    kakao_skipped["unreviewed"] += 1
+                    continue
+                sp = hits
             tags = [O] * len(x)
             for s0, e0, lab in sp:
                 if lab != "PER":
@@ -132,16 +134,19 @@ if a.kakao:
             row = {"sentence": x, "tokens": list(x), "ner_tags": tags}
             if any(t != O for t in tags):
                 pos.append(row)
-            elif use_dict and not_rx and not_rx.search(x):
+            elif nd and not_rx and not_rx.search(x):
                 hard.append(row)  # '아님'(감탄사·일반 단어)이 들어 있는 줄: 오탐을 줄이는 어려운 오답 예시
             else:
                 neg.append(row)
-        rng.shuffle(hard), rng.shuffle(neg)
-        return pos, hard + neg
+        return pos, hard, neg
 
-    rng = random.Random(a.seed)
-    pos, neg = kakao_rows("train", use_dict=bool(nd))
-    rng.shuffle(pos)
+    pos, hard, neg, per_source = [], [], [], {}
+    for k, d in enumerate(KAKAO_DIRS):
+        p_, h_, n_ = kakao_rows(d, "train", name_files[k] if name_files else None)
+        per_source[os.path.basename(d.rstrip("/\\"))] = {"name_lines": len(p_), "hard_negative_lines": len(h_), "other_lines": len(n_)}
+        pos, hard, neg = pos + p_, hard + h_, neg + n_
+    rng.shuffle(pos), rng.shuffle(hard), rng.shuffle(neg)
+    neg = hard + neg  # 어려운 오답부터
     cap = int(len(ds["train"]) * a.kakao_share / max(1e-9, 1 - a.kakao_share))  # 일반 문장 대비 카톡 줄 상한
     n_pos = min(len(pos), int(cap / (1 + a.kakao_neg_ratio)) or 1)
     n_neg = min(len(neg), int(n_pos * a.kakao_neg_ratio), max(0, cap - n_pos))
@@ -149,13 +154,15 @@ if a.kakao:
         add = Dataset.from_list(pos[:n_pos] + neg[:n_neg], features=feats)
         general = len(ds["train"])
         ds["train"] = concatenate_datasets([ds["train"], add]).shuffle(seed=a.seed)
-        print(f"[카톡] 학습에 추가: 이름 있는 줄 {n_pos}/{len(pos)}, 이름 없는 줄 {n_neg}/{len(neg)} "
-              f"-> 전체 {len(ds['train'])}줄 중 카톡 {100 * (n_pos + n_neg) / len(ds['train']):.1f}% (일반·합성 {general}줄)")
-    tp, tn = kakao_rows("test")
-    ds["kakao_test"] = Dataset.from_list(tp + tn, features=feats)
-    kakao_info = {"labels": "names_dict" if nd else "removed_data", "skipped_lines": kakao_skipped if nd else None,
-                  "train_name_lines": n_pos, "train_other_lines": n_neg, "available_name_lines": len(pos),
-                  "share": a.kakao_share, "test_lines": len(tp) + len(tn), "test_name_lines": len(tp)}
+        print(f"[카톡] 학습에 추가: 이름 있는 줄 {n_pos}/{len(pos)}, 이름 없는 줄 {n_neg}/{len(neg)} (그중 어려운 오답 {min(n_neg, len(hard))}) "
+              f"-> 전체 {len(ds['train'])}줄 중 대화 {100 * (n_pos + n_neg) / len(ds['train']):.1f}% (일반·합성 {general}줄)")
+        print(f"[카톡] 데이터별: {per_source}")
+    tp, th, tn = kakao_rows(KAKAO_DIRS[0], "test")
+    ds["kakao_test"] = Dataset.from_list(tp + th + tn, features=feats)
+    kakao_info = {"labels": "names_dict" if name_files else "removed_data", "skipped_lines": kakao_skipped if name_files else None,
+                  "sources": per_source, "train_name_lines": n_pos, "train_other_lines": n_neg, "available_name_lines": len(pos),
+                  "share": a.kakao_share, "neg_ratio": a.kakao_neg_ratio, "test_lines": len(tp) + len(th) + len(tn),
+                  "test_name_lines": len(tp)}
 gold_info = None
 if a.gold:
     import hashlib
@@ -163,7 +170,7 @@ if a.gold:
         ap.error("--gold 는 --kakao (정답을 만들 때 쓴 정리본의 make_abc 출력) 와 함께 쓰세요")
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools"))
     from make_abc import find_dir, read
-    T = read(os.path.join(find_dir(a.kakao, "오리지널"), "test.jsonl"))
+    T = read(os.path.join(find_dir(KAKAO_DIRS[0], "오리지널"), "test.jsonl"))
     gold_info = {}
     for part in ("dev", "test"):
         rows = []
