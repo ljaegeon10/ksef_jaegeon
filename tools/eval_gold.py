@@ -12,6 +12,7 @@
 --ner 의 경로는 모델 폴더면 되고, Hugging Face 캐시 폴더(models--소유자--이름/snapshots/<해시>)도 된다.
 점수: 이름 구간이 정답과 정확히 같을 때만 맞음(정확), 겹치기만 해도 맞음(겹침) 두 가지.
 --split dev 로 설정(ps_bias 등)을 고르고, test 는 마지막에 한 번만 잴 것. --sweep 은 dev 에서만 쓸 것.
+--avg v2+v5 --avg-thresh 0.3,0.4,0.5 : 두 모델의 인명 확률 평균으로 판단하는 방식 (기준값은 dev 에서 고름).
 출력에는 숫자만 나오고 이름·대화는 나오지 않는다.
 """
 import argparse
@@ -150,11 +151,18 @@ def main():
     ap.add_argument("--strata-abc", default=None,
                     help="정답 달기 화면을 만들 때 쓴 --abc 폴더. 정답 표본은 '이름이 미리 잡힌 줄'을 일부러 많이 뽑았으므로, "
                          "그 비율을 되돌려 전체 데이터 기준 정밀도·재현율을 추정한다 (가중 열)")
+    ap.add_argument("--avg", default=None,
+                    help="두 NER 의 인명 확률을 평균 내는 방식도 잰다: x+y (--ner 의 이름, 같은 기반 모델의 문장 단위 모델)")
+    ap.add_argument("--avg-thresh", default="0.5",
+                    help="--avg 의 기준값(평균 인명 확률이 이 이상이면 이름), 쉼표로 여러 개는 dev/all 에서만 (예: 0.3,0.4,0.5,0.6,0.7)")
     ap.add_argument("--device", default=None)
     ap.add_argument("--out", default=None, help="결과 json 경로")
     a = ap.parse_args()
     if a.grid and a.split != "dev":
         ap.error("--grid 는 --split dev 에서만 쓰세요")
+    avg_th = [float(x) for x in a.avg_thresh.split(",")]
+    if a.avg and len(avg_th) > 1 and a.split == "test":
+        ap.error("--avg-thresh 여러 개 비교는 dev(또는 이미 조정에 쓴 정답 전체 all)에서만 쓰세요")
     if a.sweep and a.split != "dev":
         ap.error("--sweep 은 --split dev 에서만 쓰세요 (test 로 설정을 고르면 점수가 부풀려짐)")
 
@@ -195,7 +203,8 @@ def main():
             nv, k = promote_ambiguous(names, a.cands, t)
             variants.append((f" [자동 애매 <{t} · {k}개]", nv))
 
-    res, raws = {}, {}
+    res, raws, keep_taggers = {}, {}, {}
+    avg_pair = a.avg.split("+") if a.avg else []
     for item in a.ner.split(","):
         label, path = item.split("=", 1) if "=" in item else (os.path.basename(item.rstrip("/\\")), item)
         ner = HFTagger({"person_labels": ["PS", "PER"], "ps_bias": a.ps_bias, "max_len": 256}, device)
@@ -215,11 +224,32 @@ def main():
                 det = Detector(Fixed(raw), names=names, strict=True)
                 pipe = [[(s, e) for s, e, lab in sp if lab == "PER"] for sp in det.detect_many(lines)]
                 res[f"{key} NER + 사전(엄격)"] = score(gold, pipe)
+        if label in avg_pair:
+            ner.ps_bias = 0.0
+            keep_taggers[label] = ner
         del ner
         if device.startswith("cuda"):
             torch.cuda.empty_cache()
 
     analysis = None
+    if a.avg:
+        from pipeline.ner import AvgTagger
+        x, y = avg_pair
+        if x not in keep_taggers or y not in keep_taggers:
+            ap.error("--avg 의 두 이름은 --ner 에 있어야 합니다")
+        avg = AvgTagger([keep_taggers[x], keep_taggers[y]])
+        for t in avg_th:
+            avg.thresh = t
+            raw = [[z for z in (strip(tx, s, e) for s, e in sp) if z] for tx, sp in zip(lines, avg.predict(lines))]
+            key = f"{x}·{y} 확률 평균 (기준 {t:.2f})"
+            res[f"{key} NER 단독"] = score(gold, raw)
+            if names:
+                for strict, title in ((False, "사전"), (True, "사전(엄격)")):
+                    det = Detector(Fixed(raw), names=names, strict=strict)
+                    pipe = [[(s, e) for s, e, lab in sp if lab == "PER"] for sp in det.detect_many(lines)]
+                    res[f"{key} + {title}"] = score(gold, pipe)
+                    if not strict and len(avg_th) == 1:
+                        analysis = (f"{key} + 사전", pipe, names)
     if a.pair and names and not a.sweep:
         for n_pr, pr in enumerate(a.pair.split(",")):
             x, y = pr.split("+")
@@ -232,7 +262,7 @@ def main():
                     pipe = [[(s, e) for s, e, lab in sp if lab == "PER"] for sp in det.detect_many(lines)]
                     amb_tag = f" (애매: {a.amb_by})" if mode == "agree" and a.amb_by != "either" else ""
                     res[f"{x}+{y} 두 모델 {title} + 사전{tag}{amb_tag}"] = score(gold, pipe)
-                    if n_pr == 0 and mode == "agree":
+                    if n_pr == 0 and mode == "agree" and not (a.avg and len(avg_th) == 1):
                         analysis = (f"{x}+{y} 합의 + 사전{tag}", pipe, nv)  # 마지막 변형(자동 애매 기준값)을 분석
         if a.grid:
             x, y = a.pair.split(",")[0].split("+")

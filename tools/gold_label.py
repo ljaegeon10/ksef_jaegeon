@@ -10,6 +10,11 @@
   - 놓친 이름은 마우스로 글자를 드래그해 고른 뒤 '이름 추가' (또는 a 키)
 줄마다 dev(조정용) / test(최종 평가용) 가 무작위로 정해진다. test 는 설정을 고르는 데 쓰지 말 것.
 gold.json 에는 줄 번호·글자 위치·줄 확인용 해시만 들어가고 대화 원문은 들어가지 않는다. html 에는 원문이 있으니 PC 에서만 볼 것.
+
+새 평가 세트 (이미 여러 번 본 정답과 겹치지 않게):
+  python tools/gold_label.py --src C:\\ksef_data\\ksef_clean --abc C:\\ksef_data\\ksef_v5 --out C:\\ksef_data\\gold2 \\
+      --exclude C:\\ksef_data\\gold\\gold.json --all-test --n 300 --seed 1
+  -> 기존 gold.json 의 줄은 빼고 새로 뽑으며, 모두 '최종 평가용(test)' 으로 둔다. 기존 정답은 이제 조정용(--split all)으로 쓴다.
 """
 import argparse
 import hashlib
@@ -38,6 +43,8 @@ def main():
     ap.add_argument("--revise", default=None,
                     help="이미 단 gold.json 을 다시 보는 모드: 정답과 --abc 파이프라인이 다른 줄만 '미확인'으로 두고 나머지는 확인된 상태로 연다. "
                          "저장하면 전체 줄이 들어간 새 gold.json 이 나온다 (같은 줄·같은 dev/test)")
+    ap.add_argument("--exclude", default=None, help="이미 정답을 단 gold.json (쉼표로 여러 개): 그 줄들은 뽑지 않는다")
+    ap.add_argument("--all-test", action="store_true", help="뽑은 줄을 모두 최종 평가용(test)으로 둔다 (새 평가 세트용)")
     a = ap.parse_args()
 
     A = read(os.path.join(find_dir(a.src, "오리지널"), "test.jsonl"))
@@ -68,19 +75,26 @@ def main():
         print(f"저장: {out}  <- '미확인' 줄만 고치고 '저장' (새 gold.json). 이 폴더는 어디에도 올리지 말 것")
         return
     rng = random.Random(a.seed)
-    pos = [i for i, t in enumerate(A) if pre[i] and t.strip()]
-    neg = [i for i, t in enumerate(A) if not pre[i] and len(t.strip()) >= 2]
+    used = set()
+    for path in (a.exclude or "").split(","):
+        if path.strip():
+            used |= {r["i"] for r in json.load(open(path.strip(), encoding="utf-8"))["lines"]}
+    pos = [i for i, t in enumerate(A) if pre[i] and t.strip() and i not in used]
+    neg = [i for i, t in enumerate(A) if not pre[i] and len(t.strip()) >= 2 and i not in used]
+    if used:
+        print(f"기존 정답 줄 {len(used)}개 제외 -> 뽑을 수 있는 줄: 이름이 잡힌 줄 {len(pos)}, 없는 줄 {len(neg)}")
     n_pos = min(len(pos), int(a.n * a.name_ratio))
     pick = rng.sample(pos, n_pos) + rng.sample(neg, min(len(neg), a.n - n_pos))
     rng.shuffle(pick)
-    rows = [{"i": i, "h": line_hash(A[i]), "text": A[i], "pre": pre[i], "split": "dev" if k % 2 == 0 else "test"}
+    rows = [{"i": i, "h": line_hash(A[i]), "text": A[i], "pre": pre[i], "split": "test" if a.all_test else ("dev" if k % 2 == 0 else "test")}
             for k, i in enumerate(pick)]
     os.makedirs(a.out, exist_ok=True)
     tpl = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "gold_label_template.html"), encoding="utf-8").read()
     data = json.dumps({"seed": a.seed, "rows": rows}, ensure_ascii=False).replace("</", "<\\/")
     out = os.path.join(a.out, "gold_label.html")
     open(out, "w", encoding="utf-8").write(tpl.replace("/*__DATA__*/null", data))
-    print(f"줄 {len(rows)}개 (현재 이름이 잡힌 줄 {n_pos}, 없는 줄 {len(rows) - n_pos}, dev/test 반반)")
+    print(f"줄 {len(rows)}개 (현재 이름이 잡힌 줄 {n_pos}, 없는 줄 {len(rows) - n_pos}, "
+          f"{'모두 최종 평가용(test)' if a.all_test else 'dev/test 반반'})")
     print(f"저장: {out}  <- 브라우저로 열어 정답을 달고 '저장' (gold.json). 이 폴더는 어디에도 올리지 말 것")
 
 

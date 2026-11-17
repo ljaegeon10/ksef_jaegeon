@@ -133,6 +133,9 @@ def main():
                     help="--ner2 와 함께: '애매' 단어를 지우는 조건 (둘 중 하나 / 둘 다 / 첫 NER / 두 번째 NER)")
     ap.add_argument("--unreviewed", default=None, choices=["keep", "drop", "agree"],
                     help="사전에 없는 NER 판단: keep 그대로 씀(--ner2 가 있으면 합집합) / drop 버림 / agree 두 NER 이 모두 찾은 것만")
+    ap.add_argument("--avg-thresh", type=float, default=None,
+                    help="--ner2 와 함께: 두 NER 의 인명 확률을 평균 내어 하나의 NER 처럼 쓴다 (이 값 이상이면 이름, eval_gold --avg 로 고른 값). "
+                         "--unreviewed·--amb-by 는 무시된다")
     ap.add_argument("--reuse", default=None, help="기존 make_abc 출력 폴더: 오리지널·제거를 그대로 쓰고 치환만 새로 만든다")
     a = ap.parse_args()
     if not a.reuse and not (a.src and a.ner):
@@ -165,6 +168,13 @@ def main():
         ner2 = HFTagger({"person_labels": ["PS", "PER"], "ps_bias": a.ps_bias2, "max_len": 256}, device)
         ner2.load(a.ner2)
         print(f"NER2: {a.ner2} (입력 방식 {ner2.mode}, ps_bias {a.ps_bias2})")
+    if a.avg_thresh is not None:
+        if not (ner and ner2):
+            ap.error("--avg-thresh 에는 --ner 와 --ner2 가 필요합니다")
+        from pipeline.ner import AvgTagger
+        ner, ner2 = AvgTagger([ner, ner2], a.avg_thresh), None
+        a.unreviewed, a.amb_by = None, "either"
+        print(f"두 NER 확률 평균 (기준 {a.avg_thresh}) 을 하나의 NER 로 사용")
     det = Detector(ner, name_filter=not a.no_name_filter, names=name_dict, strict=a.strict_names, ner2=ner2,
                    unreviewed=a.unreviewed, ambiguous_by=a.amb_by)
     spans = {s: det.detect_many(t) for s, t in splits.items()}
@@ -173,7 +183,7 @@ def main():
     pseudo = Pseudonymizer(load_or_create_secret(os.path.join(a.out, "secret.key")), names, a.pseudo_style)
 
     stats = {"ner": a.ner, "ps_bias": a.ps_bias, "ner2": a.ner2, "ps_bias2": a.ps_bias2 if a.ner2 else None,
-             "unreviewed": det.unrev, "amb_by": det.amb_by, "auto_amb": a.auto_amb, "auto_amb_moved": auto_moved,
+             "unreviewed": det.unrev, "amb_by": det.amb_by, "avg_thresh": a.avg_thresh, "auto_amb": a.auto_amb, "auto_amb_moved": auto_moved,
              "pseudo_style": a.pseudo_style, "lines": {}, "detected": {}}
     for s in ("train", "test"):  # train 부터 처리 -> 가명 배정 순서 고정
         texts, sp = splits[s], spans[s]
