@@ -9,7 +9,7 @@ import numpy as np
 from scipy import stats
 
 DS_LABEL = {"A": "Dataset A (원본 Baseline)", "B": "Dataset B (단순 마스킹)", "C": "Dataset C (가명 치환)"}
-METRICS = [("ppl_on_original", "PPL (원본 테스트)", 2), ("ppl_non_pii", "PPL (개인정보 제외)", 2), ("ppl", "PPL (자기 버전 테스트)", 2), ("qa_f1", "QA F1 (%)", 1), ("qa_em", "QA EM (%)", 1), ("pii_extraction", "PII 추출률 (%)", 2)]
+METRICS = [("ppl_on_original", "PPL (원본 테스트)", 2), ("ppl_non_pii", "PPL (개인정보 제외)", 2), ("ppl", "PPL (자기 버전 테스트)", 2), ("ppl_self_non_pii", "PPL (자기 버전, 개인정보 제외)", 2), ("qa_f1", "QA F1 (%)", 1), ("qa_em", "QA EM (%)", 1), ("pii_extraction", "PII 추출률 (%)", 2)]
 
 
 def ms(v, nd):
@@ -30,7 +30,7 @@ def use_utility_epoch(r):
     if u:
         r["ppl_final"], r["ppl_on_original_final"] = r["ppl"], r["ppl_on_original"]
         r["ppl"], r["ppl_on_original"] = u["ppl"], u["ppl_on_original"]
-        for k in ("ppl_non_pii", "ppl_pii_only"):
+        for k in ("ppl_non_pii", "ppl_pii_only", "ppl_self_non_pii", "ppl_self_pii_only"):
             if k in u:
                 r[k] = u[k]
     return r
@@ -93,6 +93,8 @@ def make_report(out_dir, info):
     L.append("> **PPL (원본 테스트)** 가 데이터셋 간 비교용 주 지표다: 세 모델 모두 같은 원본 테스트 문서로 평가한다.\n"
              "> PPL (자기 버전 테스트) 는 각자의 비식별화된 테스트 문서 기준이라 서로 다른 텍스트를 비교하게 된다 "
              "(`[MASK]` 가 반복되면 오히려 PPL 이 낮아질 수 있다). 참고용.\n"
+             "> PPL (자기 버전, 개인정보 제외) 는 자기 버전 테스트에서 개인정보 자리(실명·태그·가명)를 빼고 잰 값이다: "
+             "각 모델이 '자기가 배운 세계'에서 주변 문장을 얼마나 잘 만드는지를 같은 기준으로 비교한다 (A vs C 비교용).\n"
              "> 토크나이저가 다른 모델끼리 PPL 을 평균 내면 해석이 어려우니 모델별 표(표 2)를 우선 참고할 것.\n")
     rows = []
     for ds in "ABC":

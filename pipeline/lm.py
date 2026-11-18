@@ -192,17 +192,19 @@ def perplexity(model, texts, tok, max_len, device, bs=8):
 
 
 @torch.no_grad()
-def perplexity_split(model, docs, tok, max_len, device, bs=8):
+def perplexity_split(model, docs, tok, max_len, device, bs=8, key="pii_spans"):
     """원본 문서의 PPL 을 개인정보 토큰과 나머지 토큰으로 나눠 잰다 -> (PII 제외 PPL, PII 토큰 PPL).
 
     원본 테스트에는 학습 데이터와 같은 사람들의 실명이 나오므로, 원본(A) 모델만 그 이름을 외워 유리하다.
     PII 제외 PPL 은 이름·번호 자체가 아니라 그 주변 문장을 얼마나 잘 예측하는지(문맥 보존)를 본다.
+    key="pii_spans_self" 면 각 모델이 학습한 버전의 테스트 문서(B 는 태그, C 는 가명 자리)에서 그 자리를 빼고 잰다:
+    '가명으로 바뀐 대화 안에서 문장을 얼마나 잘 만드는지'를 원본(A)과 같은 기준으로 비교한다.
     """
     model.eval()
     seqs = []
     for d in docs:
         ids, offs = tok.encode_offsets(d["text"])
-        spans = d.get("pii_spans") or []
+        spans = d.get(key) or []
         is_pii = [any(s < e2 and s2 < e for s2, e2, _ in spans) for s, e in offs]
         seqs.append((([tok.bos_id] + ids)[:max_len], ([False] + is_pii)[:max_len]))
     if not any(any(p) for _, p in seqs):
@@ -353,6 +355,9 @@ def run_one(mcfg, ds_name, seed, paths, lcfg, device, log=print, save_dir=None):
         r = {"ppl": perplexity(model, [d["text"] for d in te], tok, lcfg["max_len"], device, ebs),
              "ppl_on_original": perplexity(model, [d["text"] for d in orig_test], tok, lcfg["max_len"], device, ebs)}
         r["ppl_non_pii"], r["ppl_pii_only"] = perplexity_split(model, orig_test, tok, lcfg["max_len"], device, ebs)
+        if any("pii_spans_self" in d for d in te):  # 자기 버전 테스트에서 개인정보 자리를 뺀 PPL
+            r["ppl_self_non_pii"], r["ppl_self_pii_only"] = perplexity_split(model, te, tok, lcfg["max_len"], device, ebs,
+                                                                             key="pii_spans_self")
         r.update(eval_qa(model, te, tok, lcfg, device))
         r.update(eval_extraction(model, tr, tok, lcfg, device))
         return r
