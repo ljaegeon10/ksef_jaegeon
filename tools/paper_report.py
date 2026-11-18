@@ -64,7 +64,7 @@ def use_utility_epoch(r):
     if u:
         r["ppl_final"], r["ppl_on_original_final"] = r["ppl"], r["ppl_on_original"]
         r["ppl"], r["ppl_on_original"] = u["ppl"], u["ppl_on_original"]
-        for k in ("ppl_non_pii", "ppl_pii_only"):
+        for k in ("ppl_non_pii", "ppl_pii_only", "ppl_self_non_pii", "ppl_self_pii_only"):
             if k in u:
                 r[k] = u[k]
     return r
@@ -171,6 +171,22 @@ def main():
     L.append(table(["모델", "p (PPL, B vs C)", "p (PPL, A vs C)", "p (추출률, A vs C)", "p (추출률, B vs C)", "PPL 손실 회복률"]
                    + (["p (개인정보 제외 PPL, B vs C)", "개인정보 제외 PPL 손실 회복률"] if has_np else [])
                    + (["p (QA, B vs C)", "QA 손실 회복률"] if has_qa else []), rows))
+
+    # 표 3-2: 자기 버전 · 개인정보 제외 PPL (가명으로 바뀐 대화 안에서의 문장 생성 능력)
+    if any("ppl_self_non_pii" in r for r in runs):
+        L.append("## 표 3-2. 자기 버전 테스트의 개인정보 제외 PPL\n")
+        L.append("각 모델이 학습한 버전의 테스트 문서에서 개인정보 자리(A 실명, B 태그, C 가명)를 빼고 잰 PPL. "
+                 "가명으로 바뀐 대화 안에서 주변 문장을 얼마나 잘 만드는지를 원본(A)과 같은 기준으로 비교한다. "
+                 "B 는 태그 자체를 빼도 문장 구조가 달라 참고용이며, 주 비교는 A vs C 이다.\n")
+        rows = []
+        for m in models:
+            if not all(g[(m, d)] for d in "ABC"):
+                continue
+            v = {d: col(g[(m, d)], "ppl_self_non_pii") for d in "ABC"}
+            ma, mc = mean(v["A"]), mean(v["C"])
+            rows.append([MODEL_NAME.get(m, m), ms(v["A"]), ms(v["B"]), ms(v["C"]),
+                         f"{(mc / ma - 1) * 100:+.1f}%" if ma else "-", fp(welch(v["A"], v["C"])), fp(welch(v["B"], v["C"]))])
+        L.append(table(["모델", "A", "B", "C", "C − A (%)", "p (A vs C)", "p (B vs C)"], rows))
 
     # 표 4
     types = sorted({k[8:] for r in runs for k in r if k.startswith("extract_") and k != "extract_n"})

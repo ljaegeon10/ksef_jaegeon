@@ -22,3 +22,8 @@ gold_label.html
 errors*.html
 gold_revise.html
 *.log
+results/
+ner_v*/
+ner_*_stopped/
+checkpoint-*/
+names*.json
