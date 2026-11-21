@@ -364,6 +364,8 @@ def run_one(mcfg, ds_name, seed, paths, lcfg, device, log=print, save_dir=None):
     orig_test = [d for d in read_jsonl(paths["A"]) if d["split"] == "test"]
     tr = [d for d in docs if d["split"] == "train"]
     te = [d for d in docs if d["split"] == "test"]
+    # 일반 문장 평가 세트 (run_all --general-eval): 카톡이 아닌 글에서도 언어 능력이 유지되는지 본다
+    general = {n: [d["text"] for d in read_jsonl(p)] for n, p in (paths.get("general") or {}).items()}
     t0 = time.time()
     tok, model = load_model(mcfg, lcfg, device)
     items, skipped = train_items(tr, tok, lcfg["max_len"])
@@ -378,6 +380,8 @@ def run_one(mcfg, ds_name, seed, paths, lcfg, device, log=print, save_dir=None):
         if any("pii_spans_self" in d for d in te):  # 자기 버전 테스트에서 개인정보 자리를 뺀 PPL
             r["ppl_self_non_pii"], r["ppl_self_pii_only"] = perplexity_split(model, te, tok, lcfg["max_len"], device, ebs,
                                                                              key="pii_spans_self")
+        for n, texts in general.items():
+            r[f"ppl_general_{n}"] = perplexity(model, texts, tok, lcfg["max_len"], device, ebs)
         r.update(eval_qa(model, te, tok, lcfg, device))
         r.update(eval_extraction(model, tr, tok, lcfg, device))
         return r

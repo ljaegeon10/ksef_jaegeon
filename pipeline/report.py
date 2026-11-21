@@ -30,7 +30,7 @@ def use_utility_epoch(r):
     if u:
         r["ppl_final"], r["ppl_on_original_final"] = r["ppl"], r["ppl_on_original"]
         r["ppl"], r["ppl_on_original"] = u["ppl"], u["ppl_on_original"]
-        for k in ("ppl_non_pii", "ppl_pii_only", "ppl_self_non_pii", "ppl_self_pii_only"):
+        for k in ["ppl_non_pii", "ppl_pii_only", "ppl_self_non_pii", "ppl_self_pii_only"] + [x for x in u if x.startswith("ppl_general_")]:
             if k in u:
                 r[k] = u[k]
     return r
@@ -56,6 +56,8 @@ def make_report(out_dir, info):
     runs = load_runs(os.path.join(out_dir, "runs"))
     if not runs:
         return None
+    gen = sorted({k for r in runs for k in r if k.startswith("ppl_general_")})
+    metrics = METRICS[:4] + [(k, f"PPL 일반 문장 ({k[12:]})", 2) for k in gen] + METRICS[4:]
     with open(os.path.join(out_dir, "summary.csv"), "w", newline="", encoding="utf-8") as f:
         keys = sorted({k for r in runs for k in r})
         w = csv.DictWriter(f, fieldnames=keys)
@@ -99,15 +101,15 @@ def make_report(out_dir, info):
     rows = []
     for ds in "ABC":
         sel = [r for r in runs if r["dataset"] == ds]
-        rows.append([DS_LABEL[ds]] + [ms(agg(sel, k), nd) for k, _, nd in METRICS])
-    L.append(table(rows, [["데이터셋"] + [m[1] for m in METRICS]]))
+        rows.append([DS_LABEL[ds]] + [ms(agg(sel, k), nd) for k, _, nd in metrics])
+    L.append(table(rows, [["데이터셋"] + [m[1] for m in metrics]]))
 
     L.append("## 표 2. 모델별 성능\n")
     for m in models:
         L.append(f"### {m}\n")
-        rows = [[DS_LABEL[ds]] + [ms(agg(g[(m, ds)], k), nd) for k, _, nd in METRICS] + [str(len(g[(m, ds)]))]
+        rows = [[DS_LABEL[ds]] + [ms(agg(g[(m, ds)], k), nd) for k, _, nd in metrics] + [str(len(g[(m, ds)]))]
                 for ds in "ABC" if g[(m, ds)]]
-        L.append(table(rows, [["데이터셋"] + [x[1] for x in METRICS] + ["시드 수"]]))
+        L.append(table(rows, [["데이터셋"] + [x[1] for x in metrics] + ["시드 수"]]))
 
     L.append("## 표 3. 통계 검정과 성능 보존율 (모델별)\n")
     L.append("Welch t-검정(독립 표본, 등분산 가정 없음) B vs C. 손실 회복률 = (C−B)/(A−B): 단순 마스킹(B)으로 생긴 손실 중 가명화(C)가 되찾은 비율. PPL 은 원본 테스트 기준.\n")
@@ -115,7 +117,7 @@ def make_report(out_dir, info):
     for m in models:
         if not all(g[(m, d)] for d in "ABC"):
             continue
-        a, b, c = ({k: agg(g[(m, d)], k) for k, _, _ in METRICS} for d in "ABC")
+        a, b, c = ({k: agg(g[(m, d)], k) for k, _, _ in metrics} for d in "ABC")
         f1_loss = np.mean(a["qa_f1"]) - np.mean(b["qa_f1"])
         ppl_loss = np.mean(b["ppl_on_original"]) - np.mean(a["ppl_on_original"])
         rec_f1 = (np.mean(c["qa_f1"]) - np.mean(b["qa_f1"])) / f1_loss * 100 if abs(f1_loss) > 1e-9 else float("nan")
