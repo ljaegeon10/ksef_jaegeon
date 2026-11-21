@@ -53,6 +53,11 @@ ap.add_argument("--max-train", type=int, default=None, help="디버그용: 학�
 ap.add_argument("--max-eval", type=int, default=None, help="디버그용: 검증 문장 수 제한")
 ap.add_argument("--eval-only", default=None, help="학습 없이 이 모델(경로/허브 id)을 평가")
 ap.add_argument("--chat-aug", type=int, default=0, help="학습에 섞을 채팅체 합성 문장 수 (0 이면 KLUE 만)")
+ap.add_argument("--contrast", type=int, default=0,
+                help="'이름이 아닌 말' 대조 합성 문장 수 (pipeline/contrast_ner.py: 이름 겸용 단어의 대조 쌍, 지명, 브랜드)")
+ap.add_argument("--extra-ner", default=None,
+                help="외부 개체명 말뭉치 jsonl, 쉼표로 여러 개 (tools/ner_import.py 출력). 이름의 여집합 예시를 늘린다")
+ap.add_argument("--extra-max", type=int, default=0, help="--extra-ner 파일마다 쓸 최대 문장 수 (0 = 전부)")
 ap.add_argument("--chat-eval", type=int, default=1000, help="채팅체 합성 평가 문장 수")
 ap.add_argument("--kakao", default=None, help="make_abc.py 출력 폴더 (오리지널/제거), 쉼표로 여러 개: 대화 데이터를 학습에 사용 "
                                           "(train 줄만 학습, 첫 폴더의 test 줄로 평가)")
@@ -77,6 +82,24 @@ feats = ds["train"].features
 if a.chat_aug:  # 학습용과 평가용은 다른 시드 (같은 문장이 겹치지 않게)
     aug = Dataset.from_list(chat_ner.make(a.chat_aug, label2id, seed=a.seed), features=feats)
     ds["train"] = concatenate_datasets([ds["train"], aug]).shuffle(seed=a.seed)
+if a.contrast:
+    from pipeline import contrast_ner  # noqa: E402
+    con = Dataset.from_list(contrast_ner.make_contrast(a.contrast, label2id, seed=a.seed), features=feats)
+    ds["train"] = concatenate_datasets([ds["train"], con]).shuffle(seed=a.seed)
+    print(f"대조 합성 문장 {a.contrast}개 추가")
+extra_info = {}
+for path in [x.strip() for x in (a.extra_ner or "").split(",") if x.strip()]:
+    rows = []
+    for line in open(path, encoding="utf-8"):
+        r = json.loads(line)
+        rows.append({"sentence": "".join(r["tokens"]), "tokens": r["tokens"],
+                     "ner_tags": [label2id.get(t, O) for t in r["ner_tags"]]})
+    if a.extra_max and len(rows) > a.extra_max:
+        import random as _r
+        rows = _r.Random(a.seed).sample(rows, a.extra_max)
+    ds["train"] = concatenate_datasets([ds["train"], Dataset.from_list(rows, features=feats)]).shuffle(seed=a.seed)
+    extra_info[os.path.basename(path)] = len(rows)
+    print(f"외부 개체명 말뭉치 {os.path.basename(path)}: {len(rows)}문장 추가")
 ds["chat"] = Dataset.from_list(chat_ner.make(a.chat_eval, label2id, seed=10_000 + a.seed), features=feats)
 kakao_info = None
 KAKAO_DIRS = [x.strip() for x in (a.kakao or "").split(",") if x.strip()]
@@ -367,7 +390,7 @@ if gold_info:
             gg = evaluate_logits(gl[0] if isinstance(gl, tuple) else gl, "gold_" + part).get("PS", {})
             gold_info[part].update({"PS_precision": gg.get("precision", 0.0), "PS_recall": gg.get("recall", 0.0),
                                     "PS_f1": gg.get("f1", 0.0), "PS_support": gg.get("support", 0)})
-m = {"model": src, "mode": a.mode, "chat_aug": a.chat_aug, "kakao": kakao_info, "gold": gold_info, "split": "klue validation", "n_sentences": len(ds["validation"]),
+m = {"model": src, "mode": a.mode, "chat_aug": a.chat_aug, "contrast": a.contrast, "extra_ner": extra_info, "kakao": kakao_info, "gold": gold_info, "split": "klue validation", "n_sentences": len(ds["validation"]),
      "f1": base["overall"]["f1"], "precision": base["overall"]["precision"], "recall": base["overall"]["recall"],
      "PS_f1": ps.get("f1"), "PS_precision": ps.get("precision"), "PS_recall": ps.get("recall"),
      "PS_support": ps.get("support"), "per_type": base, "ps_bias_sweep": sweep,
