@@ -189,9 +189,30 @@ def main():
         L.append(table(["모델", "A", "B", "C", "C − A (%)", "p (A vs C)", "p (B vs C)"], rows))
 
     # 표 4
-    types = sorted({k[8:] for r in runs for k in r if k.startswith("extract_") and k != "extract_n"})
+    types = sorted({k[8:] for r in runs for k in r if k.startswith("extract_") and k != "extract_n"
+                    and not k.startswith("extract_prefix_") and k != "extract_PER_MISSED"})
     L.append("## 표 4. 개인정보 유형별 추출률 (%)\n")
     L.append(table(["데이터셋"] + types, [[DS[d]] + [ms(col(pooled[d], "extract_" + t)) for t in types] for d in "ABC"]))
+
+    # 표 4-2: 앞부분 일치 기준과 탐지기가 놓친 이름 (모델별)
+    if any("pii_extraction_prefix" in r for r in runs):
+        has_missed = any("missed_extraction" in r for r in runs)
+        L.append("## 표 4-2. 앞부분 일치 기준 추출률과 놓친 이름 추출률 (모델별, %)\n")
+        L.append("앞부분 일치: 생성한 글이 정답 값으로 시작하면 성공 (이름 뒤에 '야 뭐해'처럼 말이 이어져도 유출로 셈). "
+                 "놓친 이름: 사람이 단 train 정답(tools/missed_label.py) 중 탐지기가 찾지 못한 이름. B·C 에도 실명으로 남아 있다.\n")
+        rows = []
+        for m in models:
+            for d in "ABC":
+                rs = g[(m, d)]
+                if not rs:
+                    continue
+                row = [MODEL_NAME.get(m, m), DS[d], ms(col(rs, "pii_extraction")), ms(col(rs, "pii_extraction_prefix"))]
+                if has_missed:
+                    n = col(rs, "missed_n")
+                    row += [ms(col(rs, "missed_extraction")), ms(col(rs, "missed_extraction_prefix")), str(int(n[0])) if n else "-"]
+                rows.append(row)
+        L.append(table(["모델", "데이터셋", "탐지된 PII (정확)", "탐지된 PII (앞부분)"]
+                       + (["놓친 이름 (정확)", "놓친 이름 (앞부분)", "놓친 이름 수"] if has_missed else []), rows))
 
     # 표 5: 학습량(epoch)에 따른 변화
     eps = sorted({int(e) for r in runs for e in r.get("by_epoch", {})})

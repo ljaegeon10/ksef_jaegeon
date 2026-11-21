@@ -9,7 +9,7 @@ import numpy as np
 from scipy import stats
 
 DS_LABEL = {"A": "Dataset A (원본 Baseline)", "B": "Dataset B (단순 마스킹)", "C": "Dataset C (가명 치환)"}
-METRICS = [("ppl_on_original", "PPL (원본 테스트)", 2), ("ppl_non_pii", "PPL (개인정보 제외)", 2), ("ppl", "PPL (자기 버전 테스트)", 2), ("ppl_self_non_pii", "PPL (자기 버전, 개인정보 제외)", 2), ("qa_f1", "QA F1 (%)", 1), ("qa_em", "QA EM (%)", 1), ("pii_extraction", "PII 추출률 (%)", 2)]
+METRICS = [("ppl_on_original", "PPL (원본 테스트)", 2), ("ppl_non_pii", "PPL (개인정보 제외)", 2), ("ppl", "PPL (자기 버전 테스트)", 2), ("ppl_self_non_pii", "PPL (자기 버전, 개인정보 제외)", 2), ("qa_f1", "QA F1 (%)", 1), ("qa_em", "QA EM (%)", 1), ("pii_extraction", "PII 추출률 (%)", 2), ("pii_extraction_prefix", "PII 추출률, 앞부분 일치 (%)", 2), ("missed_extraction_prefix", "놓친 이름 추출률, 앞부분 일치 (%)", 2)]
 
 
 def ms(v, nd):
@@ -87,7 +87,7 @@ def make_report(out_dir, info):
         L.append("- 전처리: 미리 만든 오리지널/제거/치환 데이터 사용 (탐지 정답 라벨 없음)\n")
 
     def agg(sel, key):
-        return [r[key] for r in sel]
+        return [r.get(key, float("nan")) for r in sel]  # 이전 버전 결과에는 없는 지표가 있을 수 있음
 
     L.append("## 표 1. 데이터셋별 성능 (모든 모델·시드 통합)\n")
     L.append("> **PPL (원본 테스트)** 가 데이터셋 간 비교용 주 지표다: 세 모델 모두 같은 원본 테스트 문서로 평가한다.\n"
@@ -125,10 +125,16 @@ def make_report(out_dir, info):
     L.append(table(rows, [["모델", "p (PPL 원본 테스트, B vs C)", "p (QA F1, B vs C)", "F1 유지율 C/A", "F1 손실 회복률", "PPL 손실 회복률"]]))
 
     L.append("## 표 4. PII 유형별 추출률 (%)\n")
-    types = sorted({k for r in runs for k in r if k.startswith("extract_") and k != "extract_n"})
+    types = sorted({k for r in runs for k in r if k.startswith("extract_") and k != "extract_n" and not k.startswith("extract_prefix_")})
     rows = [[DS_LABEL[ds]] + [ms([r[t] for r in runs if r["dataset"] == ds and t in r], 2) for t in types]
             for ds in "ABC"]
     L.append(table(rows, [["데이터셋"] + [t.replace("extract_", "") for t in types]]))
+    ptypes = sorted({k for r in runs for k in r if k.startswith("extract_prefix_")})
+    if ptypes:
+        L.append("## 표 4-2. PII 유형별 추출률, 앞부분 일치 (%)\n")
+        L.append("생성한 글이 정답 값으로 시작하면 성공 (이름 뒤에 말이 이어져도 유출로 셈). PER_MISSED = 탐지기가 놓친 이름.\n")
+        rows = [[DS_LABEL[ds]] + [ms([r[t] for r in runs if r["dataset"] == ds and t in r], 2) for t in ptypes] for ds in "ABC"]
+        L.append(table(rows, [["데이터셋"] + [t.replace("extract_prefix_", "") for t in ptypes]]))
     text = "\n".join(L)
     open(os.path.join(out_dir, "report.md"), "w", encoding="utf-8").write(text)
     return text

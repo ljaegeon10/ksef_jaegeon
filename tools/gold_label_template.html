@@ -61,7 +61,7 @@ function rowHtml(k) {
   const done = isDone(k);
   return `<div class="row ${done ? "done" : ""}" data-k="${k}"><div class="txt">${html || "(빈 줄)"}</div>
     ${r.hint ? `<div class="meta">파이프라인이 이름으로 본 것: <b>${esc(r.hint)}</b></div>` : ""}
-    <div class="meta">#${k + 1} · ${r.split === "dev" ? "조정용" : "최종 평가용"} · 이름 ${sp.length}개
+    <div class="meta">#${k + 1} · ${r.split === "dev" ? "조정용" : r.split === "train" ? "학습 데이터 (놓친 이름 찾기)" : "최종 평가용"} · 이름 ${sp.length}개
     <button data-act="add">이름 추가 (a)</button><button data-act="ok">${done ? "확인함 ✓" : "확인 (Enter)"}</button>
     <button data-act="reset">처음 상태로</button></div></div>`;
 }
@@ -125,10 +125,10 @@ document.addEventListener("keydown", ev => {
 });
 document.getElementById("flt").onchange = render;
 document.getElementById("save").onclick = () => {
-  const lines = R.map((r, k) => ({i: r.i, h: r.h, split: r.split, done: isDone(k), spans: spans(k)}));
+  const lines = R.map((r, k) => Object.assign({i: r.i, h: r.h, split: r.split, done: isDone(k), spans: spans(k)}, r.group ? {group: r.group} : {}));
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([JSON.stringify({seed: D.seed, lines}, null, 1)], {type: "application/json"}));
-  a.download = "gold.json"; a.click();
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(Object.assign({seed: D.seed, lines}, D.meta ? {meta: D.meta, part: "train"} : {}), null, 1)], {type: "application/json"}));
+  a.download = D.filename || "gold.json"; a.click();
 };
 document.getElementById("loadb").onclick = () => document.getElementById("load").click();
 document.getElementById("load").onchange = async ev => {
