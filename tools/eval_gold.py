@@ -13,6 +13,7 @@
 점수: 이름 구간이 정답과 정확히 같을 때만 맞음(정확), 겹치기만 해도 맞음(겹침) 두 가지.
 --split dev 로 설정(ps_bias 등)을 고르고, test 는 마지막에 한 번만 잴 것. --sweep 은 dev 에서만 쓸 것.
 --avg v2+v5 --avg-thresh 0.3,0.4,0.5 : 두 모델의 인명 확률 평균으로 판단하는 방식 (기준값은 dev 에서 고름).
+--verify Qwen/Qwen2.5-7B-Instruct --verify-4bit : NER 후보를 로컬 LLM 이 다시 판단하는 2단계 방식 (사전 없이, 처음 보는 대화용).
 출력에는 숫자만 나오고 이름·대화는 나오지 않는다.
 """
 import argparse
@@ -155,6 +156,13 @@ def main():
                     help="두 NER 의 인명 확률을 평균 내는 방식도 잰다: x+y (--ner 의 이름, 같은 기반 모델의 문장 단위 모델)")
     ap.add_argument("--avg-thresh", default="0.5",
                     help="--avg 의 기준값(평균 인명 확률이 이 이상이면 이름), 쉼표로 여러 개는 dev/all 에서만 (예: 0.3,0.4,0.5,0.6,0.7)")
+    ap.add_argument("--verify", default=None,
+                    help="2단계 검증에 쓸 지시형 LLM (허브 id 또는 폴더, 예: Qwen/Qwen2.5-7B-Instruct). NER 후보를 "
+                         "'사람 이름인가'로 다시 판단해 오탐을 거른다 (pipeline/verifier.py). 사전 없이 NER 후보에만 적용한 행을 추가한다")
+    ap.add_argument("--verify-thresh", default="0.5", help="검증 점수가 이 이상이면 이름으로 인정, 쉼표로 여러 개는 dev/all 에서만")
+    ap.add_argument("--verify-4bit", action="store_true", help="검증 모델을 4비트로 올린다 (7B 급을 12GB GPU 에 올릴 때, bitsandbytes 필요)")
+    ap.add_argument("--verify-context", type=int, default=2, help="검증할 때 보여 줄 앞의 대화 줄 수")
+    ap.add_argument("--verify-shots", type=int, default=8, help="검증 질문 앞에 넣을 예시 수 (0 = 예시 없이, 최대 8)")
     ap.add_argument("--device", default=None)
     ap.add_argument("--out", default=None, help="결과 json 경로")
     a = ap.parse_args()
@@ -163,6 +171,9 @@ def main():
     avg_th = [float(x) for x in a.avg_thresh.split(",")]
     if a.avg and len(avg_th) > 1 and a.split == "test":
         ap.error("--avg-thresh 여러 개 비교는 dev(또는 이미 조정에 쓴 정답 전체 all)에서만 쓰세요")
+    ver_th = [float(x) for x in a.verify_thresh.split(",")]
+    if a.verify and len(ver_th) > 1 and a.split == "test":
+        ap.error("--verify-thresh 여러 개 비교는 dev(또는 all)에서만 쓰세요")
     if a.sweep and a.split != "dev":
         ap.error("--sweep 은 --split dev 에서만 쓰세요 (test 로 설정을 고르면 점수가 부풀려짐)")
 
@@ -203,7 +214,7 @@ def main():
             nv, k = promote_ambiguous(names, a.cands, t)
             variants.append((f" [자동 애매 <{t} · {k}개]", nv))
 
-    res, raws, keep_taggers = {}, {}, {}
+    res, raws, keep_taggers, extra_raws = {}, {}, {}, {}
     avg_pair = a.avg.split("+") if a.avg else []
     for item in a.ner.split(","):
         label, path = item.split("=", 1) if "=" in item else (os.path.basename(item.rstrip("/\\")), item)
@@ -242,6 +253,7 @@ def main():
             avg.thresh = t
             raw = [[z for z in (strip(tx, s, e) for s, e in sp) if z] for tx, sp in zip(lines, avg.predict(lines))]
             key = f"{x}·{y} 확률 평균 (기준 {t:.2f})"
+            extra_raws[key] = raw
             res[f"{key} NER 단독"] = score(gold, raw)
             if names:
                 for strict, title in ((False, "사전"), (True, "사전(엄격)")):
@@ -283,6 +295,33 @@ def main():
                 det = Detector(Fixed(raw), names=nv)
                 pipe = [[(s, e) for s, e, lab in sp if lab == "PER"] for sp in det.detect_many(lines)]
                 res[f"{label} NER + 사전{tag}"] = score(gold, pipe)
+
+    if a.verify and not a.sweep:
+        # 2단계: NER 후보(사전 없이)를 로컬 LLM 이 다시 판단한다. 같은 후보는 한 번만 묻고 점수를 재사용한다.
+        from pipeline.verifier import LLMVerifier
+        cands = dict(raws)
+        cands.update(extra_raws)
+        # 규칙 필터(자모·반복·불용어)로 뻔한 것은 먼저 버린다: LLM 에는 애매한 후보만 묻는다
+        cands = {lab: [[(s, e) for s, e in sp if not is_not_name(t[s:e])] for t, sp in zip(lines, raw)] for lab, raw in cands.items()}
+        raws_f = {z: cands[z] for z in raws}
+        pr = (a.pair.split(",")[0].split("+") if a.pair else avg_pair)
+        if len(pr) == 2 and all(z in raws for z in pr):  # 두 모델 합집합: 후보를 가장 많이 모은 뒤 검증에 맡긴다
+            x, y = pr
+            cands[f"{x}+{y} 합집합"] = [sorted(set(u) | {sp for sp in v if not any(sp[0] < e and s < sp[1] for s, e in u)})
+                                       for u, v in zip(raws_f[x], raws_f[y])]
+        keep_taggers.clear()
+        if device.startswith("cuda"):
+            torch.cuda.empty_cache()
+        todo = sorted({(k, s, e) for raw in cands.values() for k, sp in enumerate(raw) for s, e in sp})
+        ver = LLMVerifier(a.verify, device, four_bit=a.verify_4bit, n_shots=a.verify_shots)
+        ctx = [lines_all[max(0, r["i"] - a.verify_context):r["i"]] for r in rows]
+        sc = dict(zip(todo, ver.score([(lines[k], s, e, ctx[k]) for k, s, e in todo])))
+        print(f"LLM 검증: 후보 {len(todo)}개를 {a.verify} 로 판단 (앞 문맥 {a.verify_context}줄, 예시 {a.verify_shots}개)")
+        for t in ver_th:
+            for label, raw in cands.items():
+                kept = [[(s, e) for s, e in sp if sc[(k, s, e)] >= t] for k, sp in enumerate(raw)]
+                res[f"{label} 후보 + LLM 검증 ({t:.2f})"] = score(gold, kept)
+        del ver
 
     w = max(len(k) for k in res)
     wh = f"  |  {'가중 P':>7} {'R':>6} {'F1':>6}" if WEIGHTS is not None else ""
