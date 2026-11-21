@@ -64,7 +64,7 @@ def use_utility_epoch(r):
     if u:
         r["ppl_final"], r["ppl_on_original_final"] = r["ppl"], r["ppl_on_original"]
         r["ppl"], r["ppl_on_original"] = u["ppl"], u["ppl_on_original"]
-        for k in ("ppl_non_pii", "ppl_pii_only", "ppl_self_non_pii", "ppl_self_pii_only"):
+        for k in ["ppl_non_pii", "ppl_pii_only", "ppl_self_non_pii", "ppl_self_pii_only"] + [x for x in u if x.startswith("ppl_general_")]:
             if k in u:
                 r[k] = u[k]
     return r
@@ -187,6 +187,24 @@ def main():
             rows.append([MODEL_NAME.get(m, m), ms(v["A"]), ms(v["B"]), ms(v["C"]),
                          f"{(mc / ma - 1) * 100:+.1f}%" if ma else "-", fp(welch(v["A"], v["C"])), fp(welch(v["B"], v["C"]))])
         L.append(table(["모델", "A", "B", "C", "C − A (%)", "p (A vs C)", "p (B vs C)"], rows))
+
+    # 표 3-3: 일반 문장 PPL (카톡이 아닌 글에서의 언어 능력)
+    gen = sorted({k for r in runs for k in r if k.startswith("ppl_general_")})
+    if gen:
+        L.append("## 표 3-3. 일반 문장 PPL (카톡 대화방 밖의 글)\n")
+        L.append("학습에 쓰지 않은 일반 문장(tools/make_general_eval.py)으로 잰 PPL. 비식별화 방식이 카톡 밖 글에서의 언어 능력에 "
+                 "주는 영향을 본다. 값은 utility_epoch 시점.\n")
+        rows = []
+        for k in gen:
+            for m in models:
+                if not all(g[(m, d)] for d in "ABC"):
+                    continue
+                v = {d: col(g[(m, d)], k) for d in "ABC"}
+                ma = mean(v["A"])
+                rows.append([k[12:], MODEL_NAME.get(m, m), ms(v["A"]), ms(v["B"]), ms(v["C"]),
+                             f"{(mean(v['B']) / ma - 1) * 100:+.1f}%" if ma else "-",
+                             f"{(mean(v['C']) / ma - 1) * 100:+.1f}%" if ma else "-", fp(welch(v["B"], v["C"]))])
+        L.append(table(["평가 세트", "모델", "A", "B", "C", "B − A (%)", "C − A (%)", "p (B vs C)"], rows))
 
     # 표 4
     types = sorted({k[8:] for r in runs for k in r if k.startswith("extract_") and k != "extract_n"

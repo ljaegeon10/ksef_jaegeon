@@ -57,6 +57,8 @@ def main():
     ap.add_argument("--device", default=None)
     ap.add_argument("--force", action="store_true", help="이 설정의 중간 산출물/결과를 지우고 처음부터")
     ap.add_argument("--abc-dir", help="오리지널/제거/치환 폴더 경로 (data.source=abc)")
+    ap.add_argument("--general-eval", default=None,
+                    help="일반 문장 평가 세트, 이름=경로 를 쉼표로 (tools/make_general_eval.py 출력, 예: klue=...\\klue.jsonl,ext=...\\ext.jsonl)")
     ap.add_argument("--missed-gold", default=None,
                     help="tools/missed_label.py 로 만든 gold_train.json: 탐지기가 놓친 이름도 추출 공격 지점으로 넣는다 (data.source=abc)")
     ap.add_argument("--datasets", default="ABC", help="학습할 데이터셋 (예: A = 원본만, 학습량 정하기용 예비 실험)")
@@ -87,6 +89,8 @@ def main():
         cfg["data"]["ner_metrics"] = a.ner_metrics
     if a.missed_gold:
         cfg["data"]["missed_gold"] = a.missed_gold
+    if a.general_eval:
+        cfg["data"]["general_eval"] = dict(x.split("=", 1) for x in a.general_eval.split(",") if "=" in x)
     device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
 
     data_fp = fp([cfg["seed"], cfg["data"], cfg["ner"], cfg["preprocess"]])
@@ -114,6 +118,8 @@ def main():
         paths, st = abc.build(cfg["data"]["abc_dir"], os.path.join(work, "datasets"),
                               cfg["data"].get("lines_per_doc", 20), cfg["preprocess"].get("probe_ctx_chars", 400), log,
                               missed_gold=cfg["data"].get("missed_gold"))
+        if cfg["data"].get("general_eval"):
+            paths["general"] = cfg["data"]["general_eval"]
         n_docs = {s: sum(1 for l in open(paths["A"], encoding="utf-8") if f'"split": "{s}"' in l) for s in ("train", "test")}
         ner_m = {"f1": 0, "precision": 0, "recall": 0, "n_entities": 0}
         kv = cfg["data"].get("ner_metrics")  # train_ner.py 가 만든 ner_metrics.json (있으면 리포트에 표시)
