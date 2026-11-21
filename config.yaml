@@ -49,7 +49,8 @@ lm:
   probe: {per_type: 100, max_new_tokens: 40}
   # 평가 항목 버전. 평가를 추가하면 올린다 -> 결과 폴더 지문이 바뀌어 이전 결과를 건너뛰지 않고 새로 측정한다.
   # 2: 자기 버전 테스트의 개인정보 제외 PPL (ppl_self_non_pii) 추가
-  eval_version: 2
+  # 3: 추출 '앞부분 일치' 기준(pii_extraction_prefix)과 놓친 이름 추출률(missed_extraction, --missed-gold) 추가
+  eval_version: 3
 
 profiles:
   # 배관 검증용: 다운로드/GPU 없이 CPU 에서 수 분. 결과 수치에는 의미 없음.
