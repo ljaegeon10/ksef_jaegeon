@@ -27,3 +27,4 @@ ner_v*/
 ner_*_stopped/
 checkpoint-*/
 names*.json
+eval_*.json

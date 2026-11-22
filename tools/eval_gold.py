@@ -482,11 +482,12 @@ def main():
                         print_verify_diag(lines, gold_sets, raw, sc, conf, min(ver_th), f"{label} · {style} · 문맥 {nc}줄")
         del ver
         if a.pick_recall is not None and grid:
-            ok = [(n, v, o) for n, (v, o) in grid.items() if v["R"] >= a.pick_recall]
+            # 화면에 보이는 소수 셋째 자리로 비교한다 (0.886 은 155/175 = 0.8857 을 반올림한 값이라, 그대로 비교하면 같은 값이 탈락한다)
+            ok = [(n, v, o) for n, (v, o) in grid.items() if round(v["R"], 3) >= a.pick_recall]
             if ok:
                 best = max(v["F1"] for _, v, _ in ok)
                 near = [x for x in ok if x[1]["F1"] >= best - 0.01]
-                n, v, o = max(near, key=lambda x: (x[1]["R"], x[1]["P"]))
+                n, v, o = max(near, key=lambda x: (x[1]["R"], x[1]["P"]))  # 완전히 같으면 먼저 나온(더 단순한) 설정
                 why = f"재현율 {a.pick_recall} 이상인 {len(ok)}개 행 중 F1 최고 {best:.3f} (차이 0.01 이하 {len(near)}개 중 재현율·정밀도 순)"
             else:
                 n, v, o = max(((n, v, o) for n, (v, o) in grid.items()), key=lambda x: (x[1]["R"], x[1]["F1"]))
