@@ -19,7 +19,9 @@
 
 이름 넣는 방법 (--pos-ratio 만큼의 문장에)
   바꾸기  '친구가', '동생이랑', '남친한테' 같은 말을 이름으로: '지훈이가', '서연이랑', '민재한테' (받침에 맞춘 조사)
-  부르기  문장 앞이나 뒤에 '지훈아', '서연아' (반말) / '지훈 씨,', '서연님,' (높임말)
+  넣기    문장 앞이나 뒤에 여러 꼴로: 부르는 말('지훈아'), 조사 없이('지훈 뭐해'), 주어('지훈이가 그러는데'),
+          대상('지훈이한테 들었는데', '지훈이랑 얘기했는데'), 문장 끝(' 지훈이도 그래?') / 높임말은 '지훈 씨,', '서연님,' 등.
+          한 가지 꼴만 넣으면 그 꼴만 배워 다른 자리의 이름을 놓치므로(재현율 하락) 고루 섞는다.
 이름 사전: KLUE-NER 학습 문장의 사람 이름 중 '성 + 이름 음절 2개'인 실제 이름(약 1,000개, 성을 뺀 꼴과 붙인 꼴) + 한글로 쓴 외국 이름.
 이름 글자만 PS 로 표시하고 조사·호칭은 뺀다 (정답 세트의 규칙과 같음).
 출력: 줄마다 {"tokens": 글자 리스트, "ner_tags": 표지 문자열 리스트} -> train_ner.py --extra-ner 로 넘긴다.
@@ -98,10 +100,41 @@ def tagged(parts):
     return toks, tags
 
 
+# 이름을 넣는 자리와 꼴 (가중치). {N} 이름, {V} 부르는 말(아/야), {S} 이가/가, {T} 이는/는, {R} 이랑/랑, {D} 이도/도, {H} 이한테/한테
+# 부르는 말로 문장 맨 앞에만 넣으면 그 꼴만 배워 다른 자리의 이름을 놓친다 -> 주어·대상·조사 없는 꼴·문장 끝 등을 고루 섞는다.
+INFORMAL_PRE = [("{N}{V} ", 12), ("{N}{V}, ", 5), ("{N} ", 7), ("{N}{S} 그러는데 ", 5), ("{N}{H} 들었는데 ", 4),
+                ("{N}{R} 얘기했는데 ", 4), ("아까 {N}{S} 그랬는데 ", 6), ("근데 {N}{T} ", 6), ("{N}{D} 알지? ", 3),
+                ("야 {N} ", 6), ("{N}{S} 물어보래 ", 3), ("{N}네 집에서 ", 2), ("아 맞다 {N}{S} ", 6), ("오늘 {N}{R} ", 6),
+                ("나 {N}{H} ", 5), ("그거 {N}{S} ", 5), ("ㅋㅋㅋ {N}{V} ", 5), ("헐 {N} ", 4), ("어제 {N}{T} ", 5),
+                ("우리 {N}{D} ", 4)]
+INFORMAL_POST = [(" {N}{V}", 8), (" {N}{D} 그래?", 5), (" {N}{H}도 말해 줘", 4), (" {N}{T} 뭐래?", 5), (" - {N}", 2),
+                 (" {N}{R} 같이", 4), (" {N} 생각남", 3), (" 이거 {N}{S} 한 말임", 3), (" {N}{H} 물어봐", 4)]
+POLITE_PRE = [("{N} 씨, ", 8), ("{N}님, ", 8), ("{N} 씨 ", 5), ("{N}님 ", 5), ("{N} 씨가 그러는데 ", 5),
+              ("{N}님한테 들었는데 ", 4), ("{N} 선배가 그러는데 ", 3), ("{N} 씨도 아시겠지만 ", 3), ("아까 {N} 씨가 ", 5),
+              ("저는 {N}님과 ", 4), ("그건 {N} 씨한테 ", 4)]
+POLITE_POST = [(" {N} 씨.", 3), (" {N}님도요.", 3), (" {N} 씨한테도 전해 주세요.", 4), (" {N}님께 여쭤보세요.", 3)]
+NAME_JOSA = {"S": ("이가", "가"), "T": ("이는", "는"), "R": ("이랑", "랑"), "D": ("이도", "도"), "H": ("이한테", "한테")}
+
+
+def _pick(rng, options):
+    return rng.choices([o for o, _ in options], weights=[w for _, w in options])[0]
+
+
+def _render(tpl, name, korean_given):
+    """틀의 조사 자리를 이름 받침에 맞게 채운다 -> (이름 앞 글, 이름 뒤 글)."""
+    fin = has_final(name[-1])
+    out = tpl.replace("{V}", ("아" if fin else "야") if korean_given else "")
+    for k, (wf, wo) in NAME_JOSA.items():
+        out = out.replace("{" + k + "}", wf if fin else wo)
+    pre, post = out.split("{N}", 1)
+    return pre, post
+
+
 def inject(sent, rng, given, full, informal):
-    """문장에 이름 하나를 넣는다 -> parts. 사람을 가리키는 말이 있으면 바꾸고, 없으면 부르는 말을 붙인다."""
+    """문장에 이름 하나를 넣는다 -> parts. 사람을 가리키는 말이 있으면 바꾸고, 없으면 여러 자리·꼴 중 하나로 넣는다."""
     r = rng.random()
     name = rng.choice(given) if r < 0.7 else rng.choice(FOREIGN) if r < 0.85 else rng.choice(full)
+    korean_given = r < 0.7
     fin = has_final(name[-1])
     m = PERSON_RX.search(sent)
     if m and rng.random() < 0.75:
@@ -109,11 +142,14 @@ def inject(sent, rng, given, full, informal):
         wf, wo = JOSA_MAP.get(j, ("이" + j if j else "", j))
         return [(sent[:m.start()], False), (name, True), ((wf if fin else wo) + sent[m.end():], False)]
     if informal:
-        voc = ("아" if fin else "야") if len(name) <= 3 and name not in full else ""
-        if rng.random() < 0.75:
-            return [(name, True), (voc + rng.choice([" ", ", ", "~ ", "! "]) + sent, False)]
-        return [(sent.rstrip() + " ", False), (name, True), (voc, False)]
-    return [(name, True), (rng.choice([" 씨, ", "님, ", " 씨 ", "님 "]) + sent, False)]
+        front = rng.random() < 0.62
+        pre, post = _render(_pick(rng, INFORMAL_PRE if front else INFORMAL_POST), name, korean_given)
+    else:
+        front = rng.random() < 0.72
+        pre, post = _render(_pick(rng, POLITE_PRE if front else POLITE_POST), name, korean_given)
+    if front:
+        return [(pre, False), (name, True), (post + sent, False)]
+    return [(sent.rstrip() + pre, False), (name, True), (post, False)]
 
 
 def main():
