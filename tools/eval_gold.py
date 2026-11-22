@@ -14,6 +14,9 @@
 --split dev 로 설정(ps_bias 등)을 고르고, test 는 마지막에 한 번만 잴 것. --sweep 은 dev 에서만 쓸 것.
 --avg v2+v5 --avg-thresh 0.3,0.4,0.5 : 두 모델의 인명 확률 평균으로 판단하는 방식 (기준값은 dev 에서 고름).
 --verify Qwen/Qwen2.5-7B-Instruct --verify-4bit : NER 후보를 로컬 LLM 이 다시 판단하는 2단계 방식 (사전 없이, 처음 보는 대화용).
+  --verify-diag : LLM 이 진짜 이름과 오탐에 준 점수 분포, 버린 진짜 이름의 꼴을 숫자로 본다.
+  --verify-style base,balanced / --verify-context 2,6 / --verify-keep off,0.95,0.9 : 질문 방식, 앞 문맥 줄 수, 'NER 이 확신하는
+    후보는 LLM 에 맡기지 않기'를 격자로 비교 (dev/all 에서만). --pick-recall 0.886 : 재현율이 그 이상인 행 중 F1 최고를 규칙으로 고름.
 출력에는 숫자만 나오고 이름·대화는 나오지 않는다.
 """
 import argparse
@@ -165,6 +168,53 @@ def print_breakdown(lines, gold, preds):
             print(f"{c:<{w}}  {tot[c]:>6}  {cells}")
 
 
+def span_conf(offs, pr, s, e):
+    """후보 [s, e) 의 NER 확신 = 겹치는 토큰들의 평균 인명 확률 (B + I)."""
+    v = [pb + pi for (s0, e0), (_, pb, pi) in zip(offs, pr) if s0 < e and s < e0]
+    return sum(v) / len(v) if v else 0.0
+
+
+def _hist(vals, edges):
+    out = [0] * (len(edges) - 1)
+    for x in vals:
+        for b in range(len(edges) - 1):
+            if x < edges[b + 1] or b == len(edges) - 2:
+                out[b] += 1
+                break
+    return out
+
+
+def print_verify_diag(lines, gold_sets, raw, sc, conf, t_min, title):
+    """검증기가 무엇을 버리는지 숫자로만 본다 (이름·문장은 출력하지 않음).
+    '진짜 이름' = 정답과 정확히 일치하는 후보, '오탐' = 그 밖의 후보."""
+    from collections import defaultdict
+    items = [((k, s, e), (s, e) in gold_sets[k]) for k, sp in enumerate(raw) for s, e in sp]
+    tp = [key for key, ok in items if ok]
+    fp = [key for key, ok in items if not ok]
+    print(f"\n[검증 진단] {title}: 후보 {len(items)}개 = 진짜 이름 {len(tp)} + 오탐 {len(fp)}")
+    def table(name, edges, rows_):
+        print(f"  {name:<34}" + "".join(f"{f'{edges[b]:g}~{min(edges[b + 1], 1):g}':>11}" for b in range(len(edges) - 1)))
+        for lab, vals in rows_:
+            print(f"    {f'{lab} ({len(vals)}개)':<32}" + "".join(f"{n:>11}" for n in _hist(vals, edges)))
+
+    table("LLM 점수 분포", [0, 0.001, 0.01, 0.05, 0.1, 0.3, 0.5, 0.7, 0.9, 1.01],
+          [("진짜 이름", [sc[k] for k in tp]), ("오탐", [sc[k] for k in fp])])
+    if conf is not None:
+        lo_tp, lo_fp = [k for k in tp if sc[k] < t_min], [k for k in fp if sc[k] < t_min]
+        table("NER 확신 분포", [0, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99, 1.01],
+              [("진짜 이름", [conf[k] for k in tp]), ("오탐", [conf[k] for k in fp]),
+               (f"LLM 점수 {t_min:g} 미만 진짜 이름", [conf[k] for k in lo_tp]),
+               (f"LLM 점수 {t_min:g} 미만 오탐", [conf[k] for k in lo_fp])])
+    for axis, name in ((0, "이름 길이"), (1, "뒤에 붙는 말"), (2, "문장 안 위치")):
+        tot, rej = defaultdict(int), defaultdict(int)
+        for k, s, e in tp:
+            c = name_shape(lines[k], s, e)[axis]
+            tot[c] += 1
+            rej[c] += sc[(k, s, e)] < t_min
+        print(f"  LLM 이 버린 진짜 이름 (점수 {t_min:g} 미만), {name}별: " +
+              ", ".join(f"{c} {rej[c]}/{tot[c]}" for c in sorted(tot, key=lambda z: -tot[z])))
+
+
 class Fixed:
     """이미 계산한 NER 결과를 Detector 에 넘기기 위한 껍데기."""
     def __init__(self, spans):
@@ -212,8 +262,20 @@ def main():
                          "'사람 이름인가'로 다시 판단해 오탐을 거른다 (pipeline/verifier.py). 사전 없이 NER 후보에만 적용한 행을 추가한다")
     ap.add_argument("--verify-thresh", default="0.5", help="검증 점수가 이 이상이면 이름으로 인정, 쉼표로 여러 개는 dev/all 에서만")
     ap.add_argument("--verify-4bit", action="store_true", help="검증 모델을 4비트로 올린다 (7B 급을 12GB GPU 에 올릴 때, bitsandbytes 필요)")
-    ap.add_argument("--verify-context", type=int, default=2, help="검증할 때 보여 줄 앞의 대화 줄 수")
-    ap.add_argument("--verify-shots", type=int, default=8, help="검증 질문 앞에 넣을 예시 수 (0 = 예시 없이, 최대 8)")
+    ap.add_argument("--verify-context", default="2", help="검증할 때 보여 줄 앞의 대화 줄 수, 쉼표로 여러 개는 dev/all 에서만 (예: 2,6)")
+    ap.add_argument("--verify-shots", type=int, default=None, help="검증 질문 앞에 넣을 예시 수 (0 = 예시 없이, 기본 = 그 방식의 예시 전부)")
+    ap.add_argument("--verify-style", default="base",
+                    help="질문 방식: base(예시 8개, '아니오'가 많음) / balanced(예시 12개, 예·아니오 같은 수). 쉼표로 여러 개는 dev/all 에서만")
+    ap.add_argument("--verify-keep", default="off",
+                    help="NER 확신(--avg 후보의 평균 인명 확률)이 이 이상인 후보는 LLM 이 '아니오'라고 해도 이름으로 둔다 (LLM 은 애매한 "
+                         "후보만 거른다). off = 쓰지 않음. 쉼표로 여러 개는 dev/all 에서만 (예: off,0.95,0.9,0.8)")
+    ap.add_argument("--verify-cands", default=None,
+                    help="이 글자가 라벨에 들어간 후보에만 검증 행을 만든다, 쉼표로 여러 개 (예: 평균). 기본 = 모든 후보")
+    ap.add_argument("--verify-diag", action="store_true",
+                    help="검증 진단을 숫자로 본다: 진짜 이름/오탐 후보의 LLM 점수·NER 확신 분포, LLM 이 버린 진짜 이름의 꼴")
+    ap.add_argument("--pick-recall", type=float, default=None,
+                    help="검증 행 중에서 규칙으로 하나를 고른다: 재현율이 이 값 이상인 행 가운데 F1 최고 (차이 0.01 이하면 재현율↑, "
+                         "정밀도↑ 순), 없으면 재현율 최고. dev/all 에서만")
     ap.add_argument("--device", default=None)
     ap.add_argument("--out", default=None, help="결과 json 경로")
     a = ap.parse_args()
@@ -227,6 +289,12 @@ def main():
         ap.error("--verify-thresh 여러 개 비교는 dev(또는 all)에서만 쓰세요")
     if a.sweep and a.split == "test":
         ap.error("--sweep 은 dev 또는 all(이미 조정용으로 돌린 정답)에서만 쓰세요 (test 로 설정을 고르면 점수가 부풀려짐)")
+    ver_styles = a.verify_style.split(",")
+    ver_ctx = [int(x) for x in a.verify_context.split(",")]
+    ver_keep = [None if x.strip().lower() == "off" else float(x) for x in a.verify_keep.split(",")]
+    ver_grid = len(ver_styles) * len(ver_ctx) * len(ver_keep) > 1
+    if a.verify and a.split == "test" and (ver_grid or a.pick_recall is not None):
+        ap.error("--verify-style / --verify-context / --verify-keep 여러 개 비교와 --pick-recall 은 dev(또는 all)에서만 쓰세요")
 
     import torch
     from pipeline.ner import HFTagger
@@ -265,7 +333,7 @@ def main():
             nv, k = promote_ambiguous(names, a.cands, t)
             variants.append((f" [자동 애매 <{t} · {k}개]", nv))
 
-    res, raws, keep_taggers, extra_raws, preds_for_breakdown = {}, {}, {}, {}, {}
+    res, raws, keep_taggers, extra_raws, preds_for_breakdown, confs = {}, {}, {}, {}, {}, {}
     avg_pair = a.avg.split("+") if a.avg else []
     for item in a.ner.split(","):
         label, path = item.split("=", 1) if "=" in item else (os.path.basename(item.rstrip("/\\")), item)
@@ -294,7 +362,7 @@ def main():
         if device.startswith("cuda"):
             torch.cuda.empty_cache()
 
-    analysis = None
+    analysis, verify_grid = None, {}
     if a.avg:
         from pipeline.ner import AvgTagger
         x, y = avg_pair
@@ -306,6 +374,8 @@ def main():
             raw = [[z for z in (strip(tx, s, e) for s, e in sp) if z] for tx, sp in zip(lines, avg.predict(lines))]
             key = f"{x}·{y} 확률 평균 (기준 {t:.2f})"
             extra_raws[key] = raw
+            confs[key] = {(k, s, e): span_conf(offs, pr, s, e)
+                          for k, (sp, (offs, pr)) in enumerate(zip(raw, avg.probs(lines))) for s, e in sp}
             preds_for_breakdown[f"{key} NER 단독"] = raw
             res[f"{key} NER 단독"] = score(gold, raw)
             if names:
@@ -363,18 +433,67 @@ def main():
             cands[f"{x}+{y} 합집합"] = [sorted(set(u) | {sp for sp in v if not any(sp[0] < e and s < sp[1] for s, e in u)})
                                        for u, v in zip(raws_f[x], raws_f[y])]
         keep_taggers.clear()
+        if a.avg:
+            avg.taggers = []  # 확률은 이미 계산해 두었다: NER 모델을 내려 LLM 에 GPU 메모리를 준다
         if device.startswith("cuda"):
             torch.cuda.empty_cache()
+        if a.verify_cands:
+            want = [w.strip() for w in a.verify_cands.split(",") if w.strip()]
+            cands = {lab: raw for lab, raw in cands.items() if any(w in lab for w in want)}
+            if not cands:
+                ap.error(f"--verify-cands 에 맞는 후보가 없습니다: {a.verify_cands}")
         todo = sorted({(k, s, e) for raw in cands.values() for k, sp in enumerate(raw) for s, e in sp})
-        ver = LLMVerifier(a.verify, device, four_bit=a.verify_4bit, n_shots=a.verify_shots)
-        ctx = [lines_all[max(0, r["i"] - a.verify_context):r["i"]] for r in rows]
-        sc = dict(zip(todo, ver.score([(lines[k], s, e, ctx[k]) for k, s, e in todo])))
-        print(f"LLM 검증: 후보 {len(todo)}개를 {a.verify} 로 판단 (앞 문맥 {a.verify_context}줄, 예시 {a.verify_shots}개)")
-        for t in ver_th:
-            for label, raw in cands.items():
-                kept = [[(s, e) for s, e in sp if sc[(k, s, e)] >= t] for k, sp in enumerate(raw)]
-                res[f"{label} 후보 + LLM 검증 ({t:.2f})"] = score(gold, kept)
+        ver = LLMVerifier(a.verify, device, four_bit=a.verify_4bit, n_shots=a.verify_shots, style=ver_styles[0])
+        gold_sets = [set(g) for g in gold]
+        grid = {}  # 행 이름 -> (점수, 다시 돌릴 때 쓸 옵션)
+        for style in ver_styles:
+            ver.set_style(style)
+            for nc in ver_ctx:
+                ctx = [lines_all[max(0, r["i"] - nc):r["i"]] for r in rows]
+                sc = dict(zip(todo, ver.score([(lines[k], s, e, ctx[k]) for k, s, e in todo])))
+                print(f"LLM 검증: 후보 {len(todo)}개를 {a.verify} 로 판단 (질문 방식 {style}, 앞 문맥 {nc}줄, 예시 {len(ver.shots)}개, "
+                      f"길어서 앞이 잘린 질문 {ver.truncated}개)")
+                tag = f" [{style}, 문맥 {nc}]" if ver_grid else ""
+                for label, raw in cands.items():
+                    conf = confs.get(label)
+                    cells = {}
+                    for h in ver_keep:
+                        if h is not None and conf is None:
+                            continue  # NER 확신은 확률 평균 후보에서만 계산한다
+                        for t in ver_th:
+                            kept = [[(s, e) for s, e in sp if sc[(k, s, e)] >= t or (h is not None and conf[(k, s, e)] >= h)]
+                                    for k, sp in enumerate(raw)]
+                            v = score(gold, kept)
+                            name = f"{label} 후보 + LLM 검증 ({t:.2f})" + (f" · 확신 {h:.2f} 이상은 유지" if h is not None else "") + tag
+                            opts = (f"--verify-style {style} --verify-context {nc} --verify-thresh {t:g} "
+                                    f"--verify-keep {'off' if h is None else format(h, 'g')}")
+                            grid[name] = (v, opts)
+                            cells[(t, h)] = v
+                            if not ver_grid:
+                                res[name] = v
+                    if ver_grid:
+                        hs = [h for h in ver_keep if any(k[1] == h for k in cells)]
+                        print(f"\n[LLM 검증 격자] 후보 = {label} · 질문 방식 {style} · 앞 문맥 {nc}줄   (칸 = 정확 P / R / F1)")
+                        print(f"{'검증 기준':<8}" + "".join(f"{('유지 없음' if h is None else f'확신 {h:.2f}↑ 유지'):>22}" for h in hs))
+                        for t in ver_th:
+                            print(f"{t:<10.3f}" + "".join(
+                                f"{cells[(t, h)]['P']:>10.3f}/{cells[(t, h)]['R']:.3f}/{cells[(t, h)]['F1']:.3f}" for h in hs))
+                    if a.verify_diag:
+                        print_verify_diag(lines, gold_sets, raw, sc, conf, min(ver_th), f"{label} · {style} · 문맥 {nc}줄")
         del ver
+        if a.pick_recall is not None and grid:
+            ok = [(n, v, o) for n, (v, o) in grid.items() if v["R"] >= a.pick_recall]
+            if ok:
+                best = max(v["F1"] for _, v, _ in ok)
+                near = [x for x in ok if x[1]["F1"] >= best - 0.01]
+                n, v, o = max(near, key=lambda x: (x[1]["R"], x[1]["P"]))
+                why = f"재현율 {a.pick_recall} 이상인 {len(ok)}개 행 중 F1 최고 {best:.3f} (차이 0.01 이하 {len(near)}개 중 재현율·정밀도 순)"
+            else:
+                n, v, o = max(((n, v, o) for n, (v, o) in grid.items()), key=lambda x: (x[1]["R"], x[1]["F1"]))
+                why = f"재현율 {a.pick_recall} 이상인 행이 없어 재현율이 가장 높은 행"
+            print(f"\n[규칙으로 고른 행] {n}\n  정확 P {v['P']:.3f} / R {v['R']:.3f} / F1 {v['F1']:.3f} (예측 {v['pred']}개) — {why}"
+                  f"\n  같은 설정으로 다시 잴 때: {o}")
+        verify_grid = {n: v for n, (v, _) in grid.items()}
 
     if a.breakdown:
         print_breakdown(lines, gold, preds_for_breakdown)
@@ -411,7 +530,7 @@ def main():
             json.dump(d, open(a.fp_to_not_names, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
             print(f"\n'아님'에 추가: 오탐 {len(fp)}개 (서로 다른 문자열 {len(set(fp) - before)}개 새로 추가) -> {a.fp_to_not_names}")
     if a.out:
-        json.dump({"split": a.split, "lines": len(rows), "results": res}, open(a.out, "w", encoding="utf-8"),
+        json.dump({"split": a.split, "lines": len(rows), "results": res, "verify_grid": verify_grid}, open(a.out, "w", encoding="utf-8"),
                   ensure_ascii=False, indent=1)
         print(f"저장: {a.out}")
 
