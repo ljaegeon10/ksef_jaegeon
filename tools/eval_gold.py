@@ -116,6 +116,55 @@ def write_errors(path, items, title):
         f"<p>주황 = 틀린 자리. 실제 대화가 보이니 PC 에서만 볼 것.</p>{body}")
 
 
+PARTICLES_AFTER = ("이가", "이는", "이랑", "이를", "이도", "이한테", "이의", "이네", "한테", "에게", "가", "는", "은", "를", "을",
+                   "랑", "도", "의", "이", "와", "과", "만", "네", "께")
+TITLES_AFTER = ("언니", "오빠", "누나", "형", "쌤", "선생님", "선배", "후배", "씨", "님", "군", "양", "이모", "삼촌")
+
+
+def name_shape(t, s, e):
+    """정답 이름 하나의 꼴 -> (길이, 뒤에 붙는 말, 문장 안 위치). 이름 글자는 쓰지 않는다."""
+    n = e - s
+    length = "1글자" if n == 1 else "2글자" if n == 2 else "3글자" if n == 3 else "4글자 이상"
+    rest = t[e:]
+    r0 = rest.lstrip()
+    hangul = lambda ch: "가" <= ch <= "힣"
+    if rest[:1] in ("아", "야") and not (len(rest) > 1 and hangul(rest[1])):
+        after = "부르는 말 (아/야)"
+    elif any(r0.startswith(x) for x in TITLES_AFTER):
+        after = "호칭 (언니·씨·님 등)"
+    elif any(rest.startswith(x) and not (len(rest) > len(x) and hangul(rest[len(x)])) for x in PARTICLES_AFTER):
+        after = "조사 (가·는·랑·한테 등)"
+    elif not r0 or not hangul(rest[:1]):
+        after = "뒤에 아무것도 없음 (공백·문장 끝·기호)"
+    else:
+        after = "그 밖의 글자가 바로 붙음"
+    pos = "문장 처음" if not t[:s].strip() else "문장 끝" if not r0.strip(" .!?~ㅋㅎㅠㅜ") else "문장 중간"
+    return length, after, pos
+
+
+def print_breakdown(lines, gold, preds):
+    """놓친 이름이 어떤 꼴인지: 꼴마다 (정답 수, 모델별 재현율 정확/겹침). 숫자만 출력."""
+    from collections import defaultdict
+    labels = list(preds)
+    for axis, title in ((0, "이름 길이"), (1, "뒤에 붙는 말"), (2, "문장 안 위치")):
+        tot = defaultdict(int)
+        hit = {lab: defaultdict(lambda: [0, 0]) for lab in labels}
+        for k, (t, g) in enumerate(zip(lines, gold)):
+            for s, e in g:
+                c = name_shape(t, s, e)[axis]
+                tot[c] += 1
+                for lab in labels:
+                    p = preds[lab][k]
+                    hit[lab][c][0] += (s, e) in set(map(tuple, p))
+                    hit[lab][c][1] += any(s < y and x < e for x, y in p)
+        w = max(len(c) for c in tot)
+        print(f"\n[재현율: {title}별]  각 칸 = 정확 / 겹침")
+        print(f"{'':<{w}}  {'정답 수':>6}  " + "  ".join(f"{lab[:26]:>26}" for lab in labels))
+        for c in sorted(tot, key=lambda z: -tot[z]):
+            cells = "  ".join(f"{hit[lab][c][0] / tot[c]:>12.3f} /{hit[lab][c][1] / tot[c]:>6.3f}      " for lab in labels)
+            print(f"{c:<{w}}  {tot[c]:>6}  {cells}")
+
+
 class Fixed:
     """이미 계산한 NER 결과를 Detector 에 넘기기 위한 껍데기."""
     def __init__(self, spans):
@@ -133,7 +182,9 @@ def main():
     ap.add_argument("--names", default=None, help="검수한 이름 사전 (있으면 'NER + 사전' 도 잰다)")
     ap.add_argument("--split", default="dev", choices=["dev", "test", "all"])
     ap.add_argument("--ps-bias", type=float, default=0.0)
-    ap.add_argument("--sweep", action="store_true", help="dev 에서 ps_bias 0~3 을 바꿔 가며 잰다")
+    ap.add_argument("--sweep", action="store_true", help="dev/all 에서 ps_bias 를 -2 ~ +2 로 바꿔 가며 잰다 (양수 = 이름을 더 잡음: 재현율↑)")
+    ap.add_argument("--breakdown", action="store_true",
+                    help="놓친 이름의 꼴을 숫자로 본다: 이름 길이 / 뒤에 붙는 말 / 문장 안 위치별 재현율 (이름 자체는 출력하지 않음)")
     ap.add_argument("--pair", default=None, help="두 NER 을 합친 방식도 잰다: 주모델+보조모델 (예: v4+v2, --ner 의 이름으로). "
                                                  "합집합 = 둘 중 하나라도 찾으면, 합의 = 검수 안 된 것은 둘 다 찾을 때만")
     ap.add_argument("--cands", default=None, help="name_candidates.py 의 candidates.json (--auto-amb 용)")
@@ -174,8 +225,8 @@ def main():
     ver_th = [float(x) for x in a.verify_thresh.split(",")]
     if a.verify and len(ver_th) > 1 and a.split == "test":
         ap.error("--verify-thresh 여러 개 비교는 dev(또는 all)에서만 쓰세요")
-    if a.sweep and a.split != "dev":
-        ap.error("--sweep 은 --split dev 에서만 쓰세요 (test 로 설정을 고르면 점수가 부풀려짐)")
+    if a.sweep and a.split == "test":
+        ap.error("--sweep 은 dev 또는 all(이미 조정용으로 돌린 정답)에서만 쓰세요 (test 로 설정을 고르면 점수가 부풀려짐)")
 
     import torch
     from pipeline.ner import HFTagger
@@ -214,7 +265,7 @@ def main():
             nv, k = promote_ambiguous(names, a.cands, t)
             variants.append((f" [자동 애매 <{t} · {k}개]", nv))
 
-    res, raws, keep_taggers, extra_raws = {}, {}, {}, {}
+    res, raws, keep_taggers, extra_raws, preds_for_breakdown = {}, {}, {}, {}, {}
     avg_pair = a.avg.split("+") if a.avg else []
     for item in a.ner.split(","):
         label, path = item.split("=", 1) if "=" in item else (os.path.basename(item.rstrip("/\\")), item)
@@ -228,6 +279,7 @@ def main():
             key = f"{label} ({ner.mode}" + (f", bias {b:+.1f})" if a.sweep or b else ")")
             res[f"{key} NER 단독"] = score(gold, raw)
             res[f"{key} NER + 필터"] = score(gold, filt)
+            preds_for_breakdown[f"{key} NER + 필터"] = filt
             if names:
                 det = Detector(Fixed(raw), names=names)
                 pipe = [[(s, e) for s, e, lab in sp if lab == "PER"] for sp in det.detect_many(lines)]
@@ -254,6 +306,7 @@ def main():
             raw = [[z for z in (strip(tx, s, e) for s, e in sp) if z] for tx, sp in zip(lines, avg.predict(lines))]
             key = f"{x}·{y} 확률 평균 (기준 {t:.2f})"
             extra_raws[key] = raw
+            preds_for_breakdown[f"{key} NER 단독"] = raw
             res[f"{key} NER 단독"] = score(gold, raw)
             if names:
                 for strict, title in ((False, "사전"), (True, "사전(엄격)")):
@@ -322,6 +375,9 @@ def main():
                 kept = [[(s, e) for s, e in sp if sc[(k, s, e)] >= t] for k, sp in enumerate(raw)]
                 res[f"{label} 후보 + LLM 검증 ({t:.2f})"] = score(gold, kept)
         del ver
+
+    if a.breakdown:
+        print_breakdown(lines, gold, preds_for_breakdown)
 
     w = max(len(k) for k in res)
     wh = f"  |  {'가중 P':>7} {'R':>6} {'F1':>6}" if WEIGHTS is not None else ""
