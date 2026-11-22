@@ -491,7 +491,7 @@ def main():
             else:
                 n, v, o = max(((n, v, o) for n, (v, o) in grid.items()), key=lambda x: (x[1]["R"], x[1]["F1"]))
                 why = f"재현율 {a.pick_recall} 이상인 행이 없어 재현율이 가장 높은 행"
-            print(f"\n[규칙으로 고른 행] {n}\n  정확 P {v['P']:.3f} / R {v['R']:.3f} / F1 {v['F1']:.3f} (예측 {v['pred']}개) — {why}"
+            print(f"\n[규칙으로 고른 행] {n}\n  정확 P {v['P']:.3f} / R {v['R']:.3f} / F1 {v['F1']:.3f} (예측 {v['pred']}개) : {why}"
                   f"\n  같은 설정으로 다시 잴 때: {o}")
         verify_grid = {n: v for n, (v, _) in grid.items()}
 
