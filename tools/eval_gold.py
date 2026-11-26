@@ -215,6 +215,73 @@ def print_verify_diag(lines, gold_sets, raw, sc, conf, t_min, title):
               ", ".join(f"{c} {rej[c]}/{tot[c]}" for c in sorted(tot, key=lambda z: -tot[z])))
 
 
+REVIEW_FP = [("fp_real", "진짜 오탐 (이름이 아님)"), ("fp_gold_missing", "정답에서 빠진 이름 (정답 누락)"),
+             ("fp_boundary", "이름은 맞는데 범위만 다름"), ("unsure", "모르겠음")]
+REVIEW_FN = [("fn_real", "진짜 놓침 (이름이 맞음)"), ("fn_gold_wrong", "정답이 틀림 (이름이 아님)"),
+             ("fn_boundary", "이름은 맞는데 범위만 다름"), ("unsure", "모르겠음")]
+
+
+def write_review(path, lines, rows, gold, pred, title, context=2, lines_all=None):
+    """틀린 곳마다 사람이 원인을 고르는 화면. 저장하면 review.json (줄 번호·위치·고른 원인)이 내려받아진다.
+    실제 대화가 들어 있으므로 PC 에서만 열 것."""
+    import html as H
+    items = []
+    for k, (t, g, p) in enumerate(zip(lines, gold, pred)):
+        g, p = set(map(tuple, g)), set(map(tuple, p))
+        for kind, spans in (("fp", sorted(p - g)), ("fn", sorted(g - p))):
+            for s0, e0 in spans:
+                ctx = lines_all[max(0, rows[k]["i"] - context):rows[k]["i"]] if lines_all else []
+                items.append({"kind": kind, "i": rows[k]["i"], "h": rows[k]["h"], "s": s0, "e": e0,
+                              "pre": t[:s0], "word": t[s0:e0], "post": t[e0:], "ctx": ctx})
+    blocks = []
+    for n, it in enumerate(items):
+        opts = REVIEW_FP if it["kind"] == "fp" else REVIEW_FN
+        head = "모델이 이름이라고 함 (정답에는 없음)" if it["kind"] == "fp" else "정답은 이름인데 모델이 놓침"
+        ctx = "".join(f"<div class=ctx>{H.escape(c)}</div>" for c in it["ctx"] if c.strip())
+        btn = "".join(f"<label><input type=radio name=q{n} value={v}> {H.escape(lab)}</label>" for v, lab in opts)
+        blocks.append(f"<div class='it {it['kind']}'><div class=kd>{n + 1}. {head}</div>{ctx}<div class=ln>{H.escape(it['pre'])}"
+                      f"<mark>{H.escape(it['word'])}</mark>{H.escape(it['post'])}</div><div class=op>{btn}</div></div>")
+    meta = [{k: it[k] for k in ("kind", "i", "h", "s", "e")} for it in items]
+    import json as J
+    open(path, "w", encoding="utf-8").write(f"""<!doctype html><meta charset=utf-8><title>틀린 곳 검토</title>
+<style>body{{font:16px/1.6 sans-serif;max-width:900px;margin:auto;padding:16px}}mark{{background:#ffd9a8;padding:0 2px}}
+.it{{border:1px solid #ccc;border-radius:8px;padding:10px;margin:10px 0}}.fp .kd{{color:#b45309}}.fn .kd{{color:#1d4ed8}}
+.kd{{font-weight:bold}}.ctx{{color:#888;font-size:14px}}.ln{{font-size:18px;margin:4px 0}}.op label{{display:inline-block;margin-right:14px}}
+#bar{{position:sticky;top:0;background:#fff;padding:8px 0;border-bottom:1px solid #ddd}}</style>
+<div id=bar><b>{H.escape(title)}</b> · 틀린 곳 {len(items)}개 · <span id=done>0</span>개 고름 · <button onclick=save()>저장 (review.json)</button></div>
+<p>정답 세트를 달 때와 같은 규칙으로 판단: 사람 이름(별명·연예인·외국인 포함)만 이름, 조사·호칭은 범위에서 뺌. 회색 줄은 바로 앞 대화.
+실제 대화가 보이니 PC 에서만 볼 것.</p>{''.join(blocks)}
+<script>const M={J.dumps(meta)};
+document.addEventListener('change',()=>{{document.getElementById('done').textContent=document.querySelectorAll('input:checked').length}});
+function save(){{const out=M.map((m,n)=>{{const c=document.querySelector('input[name=q'+n+']:checked');return Object.assign({{}},m,{{cat:c?c.value:null}})}});
+const b=new Blob([JSON.stringify({{title:{J.dumps(title)},items:out}})],{{type:'application/json'}});const a=document.createElement('a');
+a.href=URL.createObjectURL(b);a.download='review.json';a.click()}}</script>""")
+    return len(items)
+
+
+def summarize_review(path, gold_rows):
+    """review.json -> 원인별 개수와, 정답 세트를 고쳤을 때의 P/R/F1 추정 (숫자만)."""
+    from collections import Counter
+    d = json.load(open(path, encoding="utf-8"))
+    it = d["items"]
+    c = Counter((x["kind"], x["cat"]) for x in it)
+    n_fp, n_fn = sum(x["kind"] == "fp" for x in it), sum(x["kind"] == "fn" for x in it)
+    n_gold = sum(len(r["spans"]) for r in gold_rows)
+    tp = n_gold - n_fn
+    pred = tp + n_fp
+    print(f"\n[검토 요약] {d.get('title', '')}: 오탐 {n_fp}, 놓침 {n_fn}, 정답 이름 {n_gold}, 아직 안 고른 것 {c[('fp', None)] + c[('fn', None)]}")
+    for kind, opts in (("fp", REVIEW_FP), ("fn", REVIEW_FN)):
+        print("  " + ", ".join(f"{lab} {c[(kind, v)]}" for v, lab in opts))
+    f1 = lambda P, R: 2 * P * R / (P + R) if P + R else 0.0
+    P, R = tp / max(1, pred), tp / max(1, n_gold)
+    # 정답을 고치면: 정답 누락(모델이 맞음) -> 맞힌 것 +1, 정답 +1 / 정답이 틀림 -> 정답 -1 (놓친 것 -1)
+    tp2 = tp + c[("fp", "fp_gold_missing")]
+    gold2 = n_gold + c[("fp", "fp_gold_missing")] - c[("fn", "fn_gold_wrong")]
+    P2, R2 = tp2 / max(1, pred), tp2 / max(1, gold2)
+    print(f"  지금 정답 기준       P {P:.3f} R {R:.3f} F1 {f1(P, R):.3f}")
+    print(f"  정답 세트를 고치면   P {P2:.3f} R {R2:.3f} F1 {f1(P2, R2):.3f}  (범위 차이는 표의 '겹침' 점수를 볼 것)")
+
+
 class Fixed:
     """이미 계산한 NER 결과를 Detector 에 넘기기 위한 껍데기."""
     def __init__(self, spans):
@@ -276,9 +343,15 @@ def main():
     ap.add_argument("--pick-recall", type=float, default=None,
                     help="검증 행 중에서 규칙으로 하나를 고른다: 재현율이 이 값 이상인 행 가운데 F1 최고 (차이 0.01 이하면 재현율↑, "
                          "정밀도↑ 순), 없으면 재현율 최고. dev/all 에서만")
+    ap.add_argument("--review", default=None,
+                    help="이 --ner 이름의 'NER + 필터' 결과에서 틀린 곳을 모두 모아 사람이 원인을 고르는 화면을 만든다 (dev/all 에서만)")
+    ap.add_argument("--review-html", default="review.html", help="--review 화면 경로 (실제 대화가 들어 있음, PC 에서만)")
+    ap.add_argument("--review-summary", default=None, help="검토 화면에서 저장한 review.json: 원인별 개수와 정답을 고친 점수를 출력")
     ap.add_argument("--device", default=None)
     ap.add_argument("--out", default=None, help="결과 json 경로")
     a = ap.parse_args()
+    if (a.review or a.review_summary) and a.split == "test":
+        ap.error("--review 는 dev 또는 all 에서만 쓰세요 (새 평가 세트의 틀린 곳을 보면 그 세트를 다시 쓸 수 없게 됨)")
     if a.grid and a.split != "dev":
         ap.error("--grid 는 --split dev 에서만 쓰세요")
     avg_th = [float(x) for x in a.avg_thresh.split(",")]
@@ -498,6 +571,14 @@ def main():
 
     if a.breakdown:
         print_breakdown(lines, gold, preds_for_breakdown)
+    if a.review:
+        key = next((k for k in preds_for_breakdown if k.startswith(f"{a.review} (") and k.endswith("NER + 필터")), None)
+        if key is None:
+            ap.error(f"--review {a.review}: --ner 에 그 이름이 없습니다")
+        n = write_review(a.review_html, lines, rows, gold, preds_for_breakdown[key], f"{key} · {a.split}", lines_all=lines_all)
+        print(f"검토 화면: {a.review_html} (틀린 곳 {n}개, 실제 대화가 들어 있음, PC 에서만 볼 것)")
+    if a.review_summary:
+        summarize_review(a.review_summary, rows)
 
     w = max(len(k) for k in res)
     wh = f"  |  {'가중 P':>7} {'R':>6} {'F1':>6}" if WEIGHTS is not None else ""
