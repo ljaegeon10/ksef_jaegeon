@@ -243,6 +243,11 @@ def write_review(path, lines, rows, gold, pred, title, context=2, lines_all=None
                       f"<mark>{H.escape(it['word'])}</mark>{H.escape(it['post'])}</div><div class=op>{btn}</div></div>")
     meta = [{k: it[k] for k in ("kind", "i", "h", "s", "e")} for it in items]
     import json as J
+    # 같은 내용을 검토 페이지(아티팩트)에서 여는 데이터 파일. 페이지는 이 파일을 브라우저 안에서만 읽는다.
+    n_gold = sum(len(g) for g in gold)
+    data_path = os.path.splitext(path)[0] + ".data.json"
+    J.dump({"title": title, "n_gold": n_gold, "n_pred": sum(len(p) for p in pred), "items": items},
+           open(data_path, "w", encoding="utf-8"), ensure_ascii=False)
     open(path, "w", encoding="utf-8").write(f"""<!doctype html><meta charset=utf-8><title>틀린 곳 검토</title>
 <style>body{{font:16px/1.6 sans-serif;max-width:900px;margin:auto;padding:16px}}mark{{background:#ffd9a8;padding:0 2px}}
 .it{{border:1px solid #ccc;border-radius:8px;padding:10px;margin:10px 0}}.fp .kd{{color:#b45309}}.fn .kd{{color:#1d4ed8}}
@@ -577,6 +582,7 @@ def main():
             ap.error(f"--review {a.review}: --ner 에 그 이름이 없습니다")
         n = write_review(a.review_html, lines, rows, gold, preds_for_breakdown[key], f"{key} · {a.split}", lines_all=lines_all)
         print(f"검토 화면: {a.review_html} (틀린 곳 {n}개, 실제 대화가 들어 있음, PC 에서만 볼 것)")
+        print(f"검토 데이터: {os.path.splitext(a.review_html)[0]}.data.json (검토 페이지에서 '파일 열기'로 엶, 저장소나 채팅에 올리지 말 것)")
     if a.review_summary:
         summarize_review(a.review_summary, rows)
 
