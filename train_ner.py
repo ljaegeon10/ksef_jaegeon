@@ -49,6 +49,9 @@ ap.add_argument("--warmup", type=float, default=0.1)
 ap.add_argument("--patience", type=int, default=2)
 ap.add_argument("--seed", type=int, default=42)
 ap.add_argument("--max-len", type=int, default=256)
+ap.add_argument("--precision", default="auto", choices=["auto", "bf16", "fp16", "fp32"],
+                help="계산 정밀도. auto = 그래픽카드에 맞춰 고름: 세대 8 이상(RTX 30·40·50, A100) bf16, "
+                     "세대 7(V100, RTX 20) fp16, 그보다 오래된 것(P40, P100, GTX 10) fp32 (P40 은 fp16 이 매우 느림)")
 ap.add_argument("--max-train", type=int, default=None, help="디버그용: 학습 문장 수 제한")
 ap.add_argument("--max-eval", type=int, default=None, help="디버그용: 검증 문장 수 제한")
 ap.add_argument("--eval-only", default=None, help="학습 없이 이 모델(경로/허브 id)을 평가")
@@ -345,7 +348,25 @@ def compute_metrics(p):  # 학습 중 체크포인트 선택용 (토큰 단위, 
 
 
 # ------------------------------------------------------------------ 학습 / 평가
-bf16 = torch.cuda.is_available() and torch.cuda.is_bf16_supported()
+def pick_precision(want):
+    """-> 'bf16' / 'fp16' / 'fp32'. torch.cuda.is_bf16_supported() 는 V100 처럼 bf16 을 흉내만 내는 카드에도 True 를
+    돌려줄 수 있어서, 그래픽카드 세대(compute capability)로 직접 고른다."""
+    if not torch.cuda.is_available():
+        return "fp32"
+    names = {torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())}
+    if len(names) > 1:  # Trainer 는 보이는 카드를 모두 묶어 쓴다: 느린 카드에 맞춰지고 정밀도도 섞인다
+        raise SystemExit(f"서로 다른 그래픽카드가 함께 보입니다: {sorted(names)}. 카드 하나만 보이게 실행하세요 "
+                         f"(리눅스: CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=<nvidia-smi 번호> python train_ner.py ...)")
+    major = torch.cuda.get_device_capability(0)[0]
+    if want != "auto":
+        if want == "bf16" and major < 8:
+            raise SystemExit("이 그래픽카드는 bf16 을 지원하지 않습니다 (세대 8 이상 필요). --precision fp16 또는 fp32 를 쓰세요")
+        return want
+    return "bf16" if major >= 8 else "fp16" if major == 7 else "fp32"
+
+
+precision = pick_precision(a.precision)
+bf16 = precision == "bf16"
 # transformers 5.x 는 warmup_ratio 대신 warmup_steps 에 비율(<1)을 받는다
 _warm = ({"warmup_ratio": a.warmup} if "warmup_ratio" in TrainingArguments.__dataclass_fields__
          else {"warmup_steps": a.warmup})
@@ -353,7 +374,7 @@ args = TrainingArguments(
     output_dir=a.output, learning_rate=a.lr, per_device_train_batch_size=a.batch, per_device_eval_batch_size=32,
     gradient_accumulation_steps=a.grad_accum, num_train_epochs=a.epochs, weight_decay=0.01, **_warm,
     lr_scheduler_type="linear", logging_steps=100, eval_strategy="epoch", save_strategy="epoch", save_total_limit=2,
-    bf16=bf16, fp16=torch.cuda.is_available() and not bf16, load_best_model_at_end=True,
+    bf16=bf16, fp16=precision == "fp16", load_best_model_at_end=True,
     metric_for_best_model="ps_f1", greater_is_better=True, report_to="none", seed=a.seed)
 model = AutoModelForTokenClassification.from_pretrained(
     src, **({} if a.eval_only else {"num_labels": len(label_list), "id2label": id2label, "label2id": label2id}))
@@ -362,7 +383,7 @@ trainer = Trainer(model=model, args=args, train_dataset=tokenized["train"], eval
                   data_collator=DataCollatorForTokenClassification(tok), compute_metrics=compute_metrics,
                   callbacks=[EarlyStoppingCallback(early_stopping_patience=a.patience)])
 if not a.eval_only:
-    print(f"학습 시작: {a.model} mode={a.mode} epochs={a.epochs} lr={a.lr} batch={a.batch}x{a.grad_accum} bf16={bf16}")
+    print(f"학습 시작: {a.model} mode={a.mode} epochs={a.epochs} lr={a.lr} batch={a.batch}x{a.grad_accum} 정밀도={precision}" + (f" 카드={torch.cuda.get_device_name(0)}" if torch.cuda.is_available() else ""))
     trainer.train()
     trainer.save_model(a.output)
     tok.save_pretrained(a.output)
@@ -390,7 +411,7 @@ if gold_info:
             gg = evaluate_logits(gl[0] if isinstance(gl, tuple) else gl, "gold_" + part).get("PS", {})
             gold_info[part].update({"PS_precision": gg.get("precision", 0.0), "PS_recall": gg.get("recall", 0.0),
                                     "PS_f1": gg.get("f1", 0.0), "PS_support": gg.get("support", 0)})
-m = {"model": src, "mode": a.mode, "chat_aug": a.chat_aug, "contrast": a.contrast, "extra_ner": extra_info, "kakao": kakao_info, "gold": gold_info, "split": "klue validation", "n_sentences": len(ds["validation"]),
+m = {"model": src, "mode": a.mode, "compute_dtype": precision, "chat_aug": a.chat_aug, "contrast": a.contrast, "extra_ner": extra_info, "kakao": kakao_info, "gold": gold_info, "split": "klue validation", "n_sentences": len(ds["validation"]),
      "f1": base["overall"]["f1"], "precision": base["overall"]["precision"], "recall": base["overall"]["recall"],
      "PS_f1": ps.get("f1"), "PS_precision": ps.get("precision"), "PS_recall": ps.get("recall"),
      "PS_support": ps.get("support"), "per_type": base, "ps_bias_sweep": sweep,
