@@ -20,8 +20,12 @@
          이용 약관상 말뭉치와 이를 학습한 모델은 배포하지 말고 성능 수치만 보고할 것.
   inline <말:종류> 표지가 있는 평문 (한 줄에 한 문장). 다른 말뭉치를 이 꼴로 바꿔 쓸 때.
 --ps-free: 사람 이름이 없는 문장만 남긴다 (순수한 '이름 아님' 예시만 더하고 싶을 때).
+--files S*: 폴더 안에서 이름이 이 모양인 파일만 읽는다. 국립국어원 2021 개체명 말뭉치는 구어 파일 이름이 S 로
+  (예: SXNE21.json, 약 35만 문장), 문어 파일 이름이 N 으로 시작한다 (github.com/ai2-ner-project/pytorch-ko-ner 의 전처리 기록).
+  채팅에 가까운 구어만 쓰려면 --files "S*".
 """
 import argparse
+import fnmatch
 import glob
 import json
 import os
@@ -49,9 +53,17 @@ def parse_inline(line):
     return toks, tags
 
 
+FILES = None  # --files 모양 (None = 전부)
+
+
 def files_of(path, ext):
     if os.path.isdir(path):
-        return sorted(glob.glob(os.path.join(path, "**", "*" + ext), recursive=True))
+        found = sorted(glob.glob(os.path.join(path, "**", "*" + ext), recursive=True))
+        if FILES:
+            found = [f for f in found if fnmatch.fnmatch(os.path.basename(f), FILES)]
+            if not found:
+                raise SystemExit(f"{path} 안에 --files {FILES} 에 맞는 *{ext} 파일이 없습니다")
+        return found
     return [path]
 
 
@@ -84,6 +96,7 @@ def nikl_kind(label):
 def read_nikl(path, stats):
     """-> (글자들, 표지들) 문장 단위. 사람 이름의 위치를 맞추지 못한 문장은 뺀다."""
     for f in files_of(path, ".json"):
+        print(f"읽는 중: {os.path.basename(f)}")
         data = json.load(open(f, encoding="utf-8-sig"))
         docs = data.get("document", []) if isinstance(data, dict) else data
         for doc in docs:
@@ -135,7 +148,10 @@ def main():
     ap.add_argument("--max", type=int, default=0, help="저장할 최대 문장 수 (0 = 전부)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--ps-free", action="store_true", help="사람 이름이 없는 문장만 남긴다")
+    ap.add_argument("--files", default=None, help='폴더 안에서 읽을 파일 이름 모양 (예: "S*" = 국립국어원 구어 파일만)')
     a = ap.parse_args()
+    global FILES
+    FILES = a.files
     n = kept = 0
     counts = {}
     stats = {"ne_unaligned": 0, "ne_overlap": 0, "sent_dropped_ps_unaligned": 0}
