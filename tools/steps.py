@@ -606,6 +606,18 @@ def main():
             only = ";".join([sys.argv[3]] + [c for c in compare if c != sys.argv[3]])
             run(["tools/combo_search.py", "--models", models, "--sets", f"새공개대화={D}\\ext_kakao|{g}|all",
                  "--only", only, "--goal", "0.9,0.7"], log)
+        elif step == "ext3":  # 새 공개 대화 정답 ext_gold3 (v17 학습 뒤에 단 세트)에서 한 번만: 미리 정한 비교 + 신뢰구간·놓친 종류
+            log = "eval_search_ext3"
+            g = D + r"\ext_gold3\gold.json"
+            need(g)
+            need("ner_v17_names/config.json")
+            if os.path.exists(os.path.join(ROOT, log + ".log")) and os.path.getsize(os.path.join(ROOT, log + ".log")) > 0:
+                raise SystemExit(f"{log}.log 가 이미 있습니다. 한 번만 잽니다.")
+            open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
+            models = "n11=./ner_v11_nikl,ps=./ner_v13_ps,v14=./ner_v14_sns,v16=./ner_v16_distill,v17=./ner_v17_names"
+            only = ["단독 v17 @0.5", "단독 v16 @0.5", "검토 ps→v14 @0.3", "평균 n11+ps+v14 @0.5", "단독 n11 @0.5"]  # 첫 줄이 비교 기준
+            run(["tools/combo_search.py", "--models", models, "--sets", f"새공개대화3={D}\\ext_kakao|{g}|all",
+                 "--only", ";".join(only), "--analyze", "2000"], log)
         elif step == "gold4":  # 새 카톡 정답(gold4)에서 미리 정한 조합을 한 번만 (gold4 를 보기 전에 정함)
             pick = "평균 n11+ps+v14 @0.5"  # query 의 [조건 2] (채팅 2종 + 정형 3종 모두 R>=0.9, P>=0.7) 에서 평균 F1 최고
             log = "eval_search_gold4"
