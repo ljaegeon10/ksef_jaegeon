@@ -343,6 +343,43 @@ def print_boundary(lines, gold, preds):
                   ("  | 뒤에 붙은 말: " + ", ".join(f"'{k}' {v}" for k, v in sufs.most_common(10)) if sufs else ""))
 
 
+def print_bootstrap(gold, preds, ref, n_boot=2000, seed=0):
+    """줄을 복원 추출로 다시 뽑아(같은 줄을 모든 모델에 똑같이) F1 의 95% 구간과, 기준 모델과의 F1 차이의 95% 구간을 낸다.
+    두 모델을 같은 줄로 비교하므로(짝지은 비교) 따로 잰 구간보다 차이를 더 민감하게 본다. 숫자만 출력."""
+    import random
+    keys = list(preds)
+    rk = next((k for k in keys if ref in k), None)
+    if rk is None:
+        print(f"\n[부트스트랩] --bootstrap-ref '{ref}' 가 들어간 행이 없습니다: 건너뜀")
+        return
+    per = {}
+    for k in keys:  # 줄마다 (맞힘, 정답 수, 예측 수)
+        per[k] = [(len(set(map(tuple, g)) & set(map(tuple, p))), len(g), len(p)) for g, p in zip(gold, preds[k])]
+
+    def f1(rows, idx):
+        tp = sum(rows[i][0] for i in idx)
+        ng = sum(rows[i][1] for i in idx)
+        npd = sum(rows[i][2] for i in idx)
+        P, R = tp / max(1, npd), tp / max(1, ng)
+        return 2 * P * R / (P + R) if P + R else 0.0
+
+    rng = random.Random(seed)
+    n = len(gold)
+    samples = [[rng.randrange(n) for _ in range(n)] for _ in range(n_boot)]
+    q = lambda v: (v[int(0.025 * len(v))], v[int(0.975 * len(v)) - 1])
+    print(f"\n[부트스트랩 {n_boot}회, 줄 {n}개] F1 의 95% 구간 / '{rk}' 와의 F1 차이 (구간에 0 이 없으면 차이가 우연이 아님)")
+    base = [f1(per[rk], idx) for idx in samples]
+    w = max(len(k) for k in keys)
+    for k in keys:
+        v = [f1(per[k], idx) for idx in samples]
+        lo, hi = q(sorted(v))
+        d = sorted(x - y for x, y in zip(v, base))
+        dlo, dhi = q(d)
+        win = sum(x > 0 for x in d) / len(d)
+        tag = "" if k == rk else f"   차이 {f1(per[k], range(n)) - f1(per[rk], range(n)):+.3f} [{dlo:+.3f}, {dhi:+.3f}]  더 높을 확률 {win:.2f}"
+        print(f"  {k:<{w}}  F1 {f1(per[k], range(n)):.3f} [{lo:.3f}, {hi:.3f}]{tag}")
+
+
 class Fixed:
     """이미 계산한 NER 결과를 Detector 에 넘기기 위한 껍데기."""
     def __init__(self, spans):
@@ -413,6 +450,9 @@ def main():
                          "인명 확률이 --lexicon-thresh 이상이고 NER 이 아직 안 잡은 곳을 이름으로 더한다 (재현율 보강)")
     ap.add_argument("--lexicon-model", default=None, help="--lexicon 에 쓸 --ner 이름 (예: n)")
     ap.add_argument("--lexicon-thresh", default="0.05,0.1,0.2,0.3", help="쉼표로 여러 개는 dev/all 에서만")
+    ap.add_argument("--bootstrap", type=int, default=0,
+                    help="이 횟수만큼 줄을 다시 뽑아 F1 의 95%% 구간과, --bootstrap-ref 행과의 F1 차이 구간을 낸다 (예: 2000)")
+    ap.add_argument("--bootstrap-ref", default="NER + 필터", help="차이를 잴 기준 행 이름에 들어 있는 글자 (첫 번째로 맞는 행)")
     ap.add_argument("--review", default=None,
                     help="이 --ner 이름의 'NER + 필터' 결과에서 틀린 곳을 모두 모아 사람이 원인을 고르는 화면을 만든다 (dev/all 에서만)")
     ap.add_argument("--review-html", default="review.html", help="--review 화면 경로 (실제 대화가 들어 있음, PC 에서만)")
@@ -685,6 +725,8 @@ def main():
                 res[f"{lab} + 끝말 정리 {kind}"] = score(gold, [trim_suffix(t, p, kind) for t, p in zip(lines, pred)])
     if a.breakdown:
         print_breakdown(lines, gold, preds_for_breakdown)
+    if a.bootstrap:
+        print_bootstrap(gold, preds_for_breakdown, a.bootstrap_ref, a.bootstrap)
     if a.review:
         key = next((k for k in preds_for_breakdown if k.startswith(f"{a.review} (") and k.endswith("NER + 필터")), None)
         if key is None:
