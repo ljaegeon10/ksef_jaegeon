@@ -45,13 +45,17 @@ def main():
                          "저장하면 전체 줄이 들어간 새 gold.json 이 나온다 (같은 줄·같은 dev/test)")
     ap.add_argument("--exclude", default=None, help="이미 정답을 단 gold.json (쉼표로 여러 개): 그 줄들은 뽑지 않는다")
     ap.add_argument("--all-test", action="store_true", help="뽑은 줄을 모두 최종 평가용(test)으로 둔다 (새 평가 세트용)")
+    ap.add_argument("--from-split", default="test", choices=["test", "train"],
+                    help="줄을 뽑을 파일. test 의 이름 든 줄을 다 쓰면 train 에서 뽑는다 (사전 없는 모델 n11·ps 는 카톡을 학습하지 않았으므로 "
+                         "공정하다. 다만 M3·M4 는 train 줄로 학습했고 이름 사전도 train 줄에서 만들었으므로 그 모델들의 점수는 참고용)")
     a = ap.parse_args()
 
-    A = read(os.path.join(find_dir(a.src, "오리지널"), "test.jsonl"))
-    A2 = read(os.path.join(find_dir(a.abc, "오리지널"), "test.jsonl"))
-    B = read(os.path.join(find_dir(a.abc, "제거"), "test.jsonl"))
+    fn = a.from_split + ".jsonl"
+    A = read(os.path.join(find_dir(a.src, "오리지널"), fn))
+    A2 = read(os.path.join(find_dir(a.abc, "오리지널"), fn))
+    B = read(os.path.join(find_dir(a.abc, "제거"), fn))
     if A != A2:
-        raise SystemExit("--src 와 --abc 의 오리지널 test 가 다릅니다. 같은 정리본으로 만든 결과를 주세요.")
+        raise SystemExit(f"--src 와 --abc 의 오리지널 {a.from_split} 가 다릅니다. 같은 정리본으로 만든 결과를 주세요.")
     pre = []
     for x, y in zip(A, B):
         sp = align(x, y) or []
@@ -78,7 +82,10 @@ def main():
     used = set()
     for path in (a.exclude or "").split(","):
         if path.strip():
-            used |= {r["i"] for r in json.load(open(path.strip(), encoding="utf-8"))["lines"]}
+            g = json.load(open(path.strip(), encoding="utf-8"))
+            if ((g.get("meta") or {}).get("from_split") or "test") != a.from_split:
+                continue  # 다른 파일(test/train)의 줄 번호라 겹치지 않는다
+            used |= {r["i"] for r in g["lines"]}
     pos = [i for i, t in enumerate(A) if pre[i] and t.strip() and i not in used]
     neg = [i for i, t in enumerate(A) if not pre[i] and len(t.strip()) >= 2 and i not in used]
     if used:
@@ -90,7 +97,9 @@ def main():
             for k, i in enumerate(pick)]
     os.makedirs(a.out, exist_ok=True)
     tpl = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "gold_label_template.html"), encoding="utf-8").read()
-    data = json.dumps({"seed": a.seed, "rows": rows}, ensure_ascii=False).replace("</", "<\\/")
+    data = json.dumps({"seed": a.seed, "rows": rows, **({"meta": {"from_split": "train"}, "filename": "gold.json"}
+                                                         if a.from_split == "train" else {})},
+                      ensure_ascii=False).replace("</", "<\\/")
     out = os.path.join(a.out, "gold_label.html")
     open(out, "w", encoding="utf-8").write(tpl.replace("/*__DATA__*/null", data))
     print(f"줄 {len(rows)}개 (현재 이름이 잡힌 줄 {n_pos}, 없는 줄 {len(rows) - n_pos}, "

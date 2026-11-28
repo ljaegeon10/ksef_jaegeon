@@ -598,8 +598,11 @@ def main():
         _ner.JOIN_SPACE = True
         print("(우리 NER 결과에서 공백을 사이에 둔 이름 조각을 한 이름으로 묶음)")
     device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
-    lines_all = read(os.path.join(find_dir(a.src, "오리지널"), "test.jsonl"))
     g = json.load(open(a.gold, encoding="utf-8"))
+    src_split = (g.get("meta") or {}).get("from_split") or "test"  # gold_label.py --from-split train 으로 만든 정답은 train 줄 번호
+    lines_all = read(os.path.join(find_dir(a.src, "오리지널"), src_split + ".jsonl"))
+    if src_split != "test":
+        print(f"(이 정답은 {src_split} 줄에서 뽑은 것: 카톡 train 줄로 학습한 M3·M4 와 이름 사전의 점수는 참고용)")
     rows = [r for r in g["lines"] if r["done"] and (a.split == "all" or r["split"] == a.split)]
     bad = [r for r in rows if r["i"] >= len(lines_all) or line_hash(lines_all[r["i"]]) != r["h"]]
     if bad:
@@ -656,7 +659,7 @@ def main():
             if a.cascade and label in a.cascade.split("+") and not a.sweep:
                 cascade_probs[label] = ner.token_probs(lines)
             if a.propagate and label == a.propagate and not a.sweep:
-                tr = os.path.join(find_dir(a.src, "오리지널"), "train.jsonl")
+                tr = os.path.join(find_dir(a.src, "오리지널"), ("test" if src_split == "train" else "train") + ".jsonl")
                 corpus = lines_all + (read(tr) if os.path.exists(tr) else [])
                 cp = [[x for x in (strip(t, s, e) for s, e in sp) if x] for t, sp in zip(corpus, ner.predict(corpus))]
                 if a.trim:
