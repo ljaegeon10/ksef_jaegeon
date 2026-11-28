@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""PC 실험 단계를 한 곳에서 실행한다 (윈도우 배치 파일은 이 파일을 부르기만 한다).
+
+  python tools/steps.py v11 train
+  python tools/steps.py room ner_v11_nikl
+
+왜 파이썬으로: 한글이 든 배치 파일은 cmd 가 줄을 잘못 읽어 엉뚱한 명령('ain' 등)을 실행하거나, 괄호 블록 안의 %time% 이
+블록을 읽을 때 한 번만 채워져 끝 시각이 시작 시각으로 찍혔다. 여기서는 명령과 시각을 파이썬이 직접 다룬다.
+각 단계의 화면 출력은 repo 폴더의 <로그 이름>.log 에 저장되고, 학습 단계는 끝나면 요약 줄만 다시 보여 준다.
+"""
+import datetime
+import filecmp
+import os
+import re
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PY = sys.executable
+D = r"C:\ksef_data"
+EX = D + r"\extra_ner"
+CB, SM = D + r"\chat_corpora\ChatbotData.csv", D + r"\chat_corpora\smilestyle_dataset.tsv"
+NIKL = D + r"\nikl_ne2020"
+NAMES = D + r"\names\names_v3.json"
+GOLD_DEV = ["--src", D + r"\ksef_clean", "--gold", D + r"\gold\gold.json", "--split", "all"]
+TRAIN_BASE = ["train_ner.py", "--model", "klue/roberta-large", "--mode", "sentence", "--epochs", "5", "--grad-accum", "2",
+              "--chat-aug", "6000", "--contrast", "3000"]
+SUMMARY = re.compile("시작|끝|정밀도=|train_runtime|KLUE|PS|외부|Error|error|지웠|저장")
+
+
+def now():
+    return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def run(args, log, show=True):
+    """명령 하나를 돌려 화면과 로그에 함께 남긴다. -> 종료 코드."""
+    cmd = [PY] + args if args[0].endswith(".py") else args
+    with open(os.path.join(ROOT, log + ".log"), "a", encoding="utf-8") as f:
+        f.write(f"\n$ {' '.join(cmd)}\n")
+        p = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             env=dict(os.environ, PYTHONUTF8="1"), text=True, encoding="utf-8", errors="replace")
+        for line in p.stdout:
+            f.write(line)
+            if show:
+                sys.stdout.write(line)
+        return p.wait()
+
+
+def train(out, extra, log, extra_max=None):
+    path = os.path.join(ROOT, log + ".log")
+    open(path, "w", encoding="utf-8").write(f"시작 {now()}\n")
+    args = TRAIN_BASE + ["--extra-ner", ",".join(extra), "--output", "./" + out]
+    if extra_max:
+        args += ["--extra-max", str(extra_max)]
+    rc = run(args, log, show=False)
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(f"끝 {now()} (종료 코드 {rc})\n")
+    run(["tools/cleanup_models.py", "--checkpoints", "--yes"], log, show=False)
+    text = open(path, encoding="utf-8", errors="replace").read().replace("\r", "\n")
+    for line in text.split("\n"):
+        if SUMMARY.search(line) and "it/s]" not in line and "%|" not in line:
+            print(line.rstrip())
+    if rc:
+        print(f"\n학습이 종료 코드 {rc} 로 끝났습니다. {log}.log 의 마지막 30줄:")
+        print("\n".join(text.rstrip().split("\n")[-30:]))
+    return rc
+
+
+def eval_dev(models, log, extra=()):
+    open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
+    ner = ",".join(f"{k}=./{v}" for k, v in models)
+    return run(["tools/eval_gold.py"] + GOLD_DEV + ["--ner", ner] + list(extra), log)
+
+
+def need(path):
+    if not os.path.exists(os.path.join(ROOT, path) if not os.path.isabs(path) else path):
+        raise SystemExit(f"{path} 가 없습니다. 앞 단계(학습 등)가 끝났는지 확인하세요.")
+
+
+def main():
+    if len(sys.argv) < 2:
+        raise SystemExit(__doc__)
+    job, step = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else "")
+    if job == "v10":  # r 과 같은 데이터, 성 없는 한국 이름의 절반만 무작위 2글자 이름
+        if step == "prep":
+            chk, real = EX + r"\chat_real_check.jsonl", EX + r"\chat_real.jsonl"
+            run(["tools/chat_corpus_ner.py", "--chatbot", CB, "--smile", SM, "--ner", "./ner_v2_chat", "--inject", "legacy",
+                 "--out", chk], "prep_v10")
+            same = filecmp.cmp(chk, real, shallow=False)
+            print("[확인] 처음 데이터와 똑같이 다시 만들어짐" if same else "[확인] 처음 데이터와 다름 - 여기서 멈추고 알려 줘")
+            if same:
+                run(["tools/chat_corpus_ner.py", "--chatbot", CB, "--smile", SM, "--ner", "./ner_v2_chat", "--inject", "legacy",
+                     "--random-names", "0.5", "--out", EX + r"\chat_real_rand.jsonl"], "prep_v10")
+        elif step == "train":
+            need(EX + r"\chat_real_rand.jsonl")
+            train("ner_v10_randname", [EX + r"\chat_real_rand.jsonl"], "train_v10")
+        elif step == "eval":
+            need("ner_v10_randname/config.json")
+            eval_dev([("v2", "ner_v2_chat"), ("r", "ner_v7_chatreal"), ("n", "ner_v10_randname")], "eval_v10_dev",
+                     ["--avg", "v2+n", "--avg-thresh", "0.4,0.5,0.6", "--breakdown", "--boundary"])
+        else:
+            raise SystemExit("사용법: steps.py v10 prep|train|eval")
+    elif job == "v11":  # r 과 같은 설정 + 국립국어원 2020 말뭉치 10만 문장
+        if step == "inspect":
+            run(["tools/nikl_inspect.py", NIKL], "inspect_v11")
+        elif step == "prep":
+            run(["tools/ner_import.py", "--format", "nikl", "--src", NIKL, "--out", EX + r"\nikl2020.jsonl"], "prep_v11")
+        elif step == "train":
+            need(EX + r"\nikl2020.jsonl")
+            train("ner_v11_nikl", [EX + r"\chat_real.jsonl", EX + r"\nikl2020.jsonl"], "train_v11", extra_max=100000)
+        elif step == "eval":
+            need("ner_v11_nikl/config.json")
+            eval_dev([("v2", "ner_v2_chat"), ("r", "ner_v7_chatreal"), ("n", "ner_v11_nikl")], "eval_v11_dev",
+                     ["--avg", "v2+n", "--avg-thresh", "0.4,0.5,0.6", "--breakdown", "--boundary"])
+        else:
+            raise SystemExit("사용법: steps.py v11 inspect|prep|train|eval")
+    elif job == "room":  # 새 모델을 우리 채팅방 정답에서 이름 사전 있음/없음으로 비교
+        if not step:
+            raise SystemExit("사용법: steps.py room <모델 폴더 이름>   예: steps.py room ner_v11_nikl")
+        need(step + "/config.json")
+        eval_dev([("v2", "ner_v2_chat"), ("m4", "ner_v5_mix2"), ("n", step)], "eval_room_" + step,
+                 ["--names", NAMES, "--avg", "v2+m4,v2+n", "--avg-thresh", "0.6"])
+    else:
+        raise SystemExit(__doc__)
+
+
+if __name__ == "__main__":
+    main()
