@@ -587,7 +587,7 @@ def main():
             compare = ["단독 n11 @0.5", "단독 ps @0.5", "평균 n11+ps+v15 @0.5", "검토 ps→n11 @0.5 통과0.99"]
             if os.path.exists(os.path.join(ROOT, "ner_v16_distill", "config.json")):  # 지식 증류 학생 (미리 정한 기준값 0.5)
                 models += ",v16=./ner_v16_distill"
-                compare.append("단독 v16 @0.5")
+                compare += ["단독 v16 @0.5", "단독 v16 @0.7"]  # 0.7 = 7가지 글에서 v16 의 평균 F1 이 가장 높았던 기준값 (gold4 를 보기 전에 정함)
             run(["tools/combo_search.py", "--models", models, "--sets", f"새카톡400={D}\\ksef_clean|{g4}|all",
                  "--only", ";".join([pick] + compare), "--goal", "0.9,0.7"], log)
         else:
