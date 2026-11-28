@@ -287,6 +287,62 @@ def summarize_review(path, gold_rows):
     print(f"  정답 세트를 고치면   P {P2:.3f} R {R2:.3f} F1 {f1(P2, R2):.3f}  (범위 차이는 표의 '겹침' 점수를 볼 것)")
 
 
+# 이름 뒤에 붙어 함께 잡히기 쉬운 말 (정답 규칙에서는 이름 범위에 넣지 않음). 긴 것부터 맞춘다.
+TRIM_SETS = {
+    "A": ["이한테", "이랑", "이가", "이는", "이를", "이도", "이의", "이네", "이야", "이"],       # '이' 로 시작하는 것만
+    "B": ["이한테", "이랑", "이가", "이는", "이를", "이도", "이의", "이네", "이야", "이",
+          "한테", "에게", "랑", "가", "는", "를", "도", "의"],                                  # A + 조사
+    "C": ["이한테", "이랑", "이가", "이는", "이를", "이도", "이의", "이네", "이야", "이",
+          "한테", "에게", "랑", "가", "는", "를", "도", "의", "아", "야"],                      # B + 부르는 말(아/야)
+}
+
+
+def trim_suffix(t, spans, kind):
+    """예측한 이름 끝에 붙은 '이'·조사를 떼어 낸다. 떼고 남은 이름이 2글자 이상일 때만 (민아·준이 같은 짧은 이름 보호)."""
+    out = []
+    for s0, e0 in spans:
+        x = t[s0:e0]
+        for suf in TRIM_SETS[kind]:
+            if x.endswith(suf) and len(x) - len(suf) >= 2:
+                e0 -= len(suf)
+                break
+        out.append((s0, e0))
+    return out
+
+
+BOUNDARY_SUFFIX = sorted(set(TRIM_SETS["C"]) | {"씨", "님", "은", "을", "아", "야", "형", "누나", "언니", "오빠", "쌤"}, key=len, reverse=True)
+
+
+def print_boundary(lines, gold, preds):
+    """겹치지만 정확히 같지 않은 예측이 어떻게 어긋났는지 (숫자만, 덧붙은 말은 조사·호칭 목록에 있을 때만 보여 줌)."""
+    from collections import Counter
+    print("\n[범위 어긋남] 정답과 겹치지만 정확히 같지 않은 예측")
+    for lab, pred in preds.items():
+        kinds, sufs = Counter(), Counter()
+        for t, g, p in zip(lines, gold, pred):
+            gs = set(map(tuple, g))
+            for s0, e0 in p:
+                if (s0, e0) in gs:
+                    continue
+                ov = [(x, y) for x, y in gs if x < e0 and s0 < y]
+                if not ov:
+                    continue
+                x, y = ov[0]
+                if s0 == x and e0 > y:
+                    extra = t[y:e0]
+                    kinds["뒤에 더 붙임"] += 1
+                    sufs[extra if extra in BOUNDARY_SUFFIX else f"목록에 없는 {len(extra)}글자"] += 1
+                elif e0 == y and s0 < x:
+                    kinds["앞에 더 붙임"] += 1
+                elif x <= s0 and e0 <= y:
+                    kinds["짧게 잡음 (이름 일부만)"] += 1
+                else:
+                    kinds["그 밖"] += 1
+        if kinds:
+            print(f"  {lab}: " + ", ".join(f"{k} {v}" for k, v in kinds.most_common()) +
+                  ("  | 뒤에 붙은 말: " + ", ".join(f"'{k}' {v}" for k, v in sufs.most_common(10)) if sufs else ""))
+
+
 class Fixed:
     """이미 계산한 NER 결과를 Detector 에 넘기기 위한 껍데기."""
     def __init__(self, spans):
@@ -348,6 +404,8 @@ def main():
     ap.add_argument("--pick-recall", type=float, default=None,
                     help="검증 행 중에서 규칙으로 하나를 고른다: 재현율이 이 값 이상인 행 가운데 F1 최고 (차이 0.01 이하면 재현율↑, "
                          "정밀도↑ 순), 없으면 재현율 최고. dev/all 에서만")
+    ap.add_argument("--boundary", action="store_true",
+                    help="범위가 어긋난 예측을 어긋난 꼴별로 세고, 이름 끝의 '이'·조사를 떼는 정리 규칙(A/B/C)을 적용한 점수도 잰다")
     ap.add_argument("--review", default=None,
                     help="이 --ner 이름의 'NER + 필터' 결과에서 틀린 곳을 모두 모아 사람이 원인을 고르는 화면을 만든다 (dev/all 에서만)")
     ap.add_argument("--review-html", default="review.html", help="--review 화면 경로 (실제 대화가 들어 있음, PC 에서만)")
@@ -579,6 +637,11 @@ def main():
                   f"\n  같은 설정으로 다시 잴 때: {o}")
         verify_grid = {n: v for n, (v, _) in grid.items()}
 
+    if a.boundary:
+        print_boundary(lines, gold, preds_for_breakdown)
+        for lab, pred in list(preds_for_breakdown.items()):
+            for kind in TRIM_SETS:
+                res[f"{lab} + 끝말 정리 {kind}"] = score(gold, [trim_suffix(t, p, kind) for t, p in zip(lines, pred)])
     if a.breakdown:
         print_breakdown(lines, gold, preds_for_breakdown)
     if a.review:
