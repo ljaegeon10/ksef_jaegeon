@@ -125,7 +125,7 @@ def main():
         elif step == "eval":
             need("ner_v12_nikl_rand/config.json")
             eval_dev([("r", "ner_v7_chatreal"), ("n11", "ner_v11_nikl"), ("n12", "ner_v12_nikl_rand")], "eval_v12_dev",
-                     ["--trim", "A", "--breakdown", "--boundary"])
+                     ["--trim", "A", "--breakdown", "--boundary", "--bootstrap", "2000", "--bootstrap-ref", "n11 (sentence) NER + 필터"])
         else:
             raise SystemExit("사용법: steps.py v12 prep|train|eval")
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
@@ -138,7 +138,7 @@ def main():
             need("ner_v11_nikl/config.json")
             eval_dev([("r", "ner_v7_chatreal"), ("n", "ner_v11_nikl")], "eval_lexicon_dev",
                      ["--trim", "A", "--lexicon", lex, "--lexicon-model", "n", "--lexicon-thresh", "0.05,0.1,0.2,0.3,0.5",
-                      "--breakdown"])
+                      "--breakdown", "--bootstrap", "2000", "--bootstrap-ref", "n (sentence) NER + 필터"])
         elif step == "ext":  # 공개 대화에서 한 번만 (기준값은 eval 에서 규칙으로 고른 하나)
             if len(sys.argv) < 4:
                 raise SystemExit("사용법: steps.py lexicon ext <기준값>")
