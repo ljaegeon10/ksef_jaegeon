@@ -560,6 +560,27 @@ def main():
                     rs.append(v["R"]), fs.append(v["F1"])
                 print(f"{lab:<8}" + "".join(cells) + (f"{sum(rs) / len(rs):>9.3f}{sum(fs) / len(fs):>9.3f}" if rs else ""))
         print(f"\n전체 표는 {log}.log 에 있음")
+    elif job == "search":  # 모델 조합 × 합치는 방식을 모두 시험 (7가지 글), 규칙으로 하나 고르기
+        cands = [("n11", "ner_v11_nikl"), ("ps", "ner_v13_ps"), ("v14", "ner_v14_sns"), ("v15", "ner_v15_mix")]
+        models = ",".join(f"{k}=./{v}" for k, v in cands if os.path.exists(os.path.join(ROOT, v, "config.json")))
+        pub, fin = D + r"\public_eval", D + r"\public_eval_final"
+        if step == "final":  # 고른 조합 하나를 새 확인용 세트에서 한 번만
+            if len(sys.argv) < 4:
+                raise SystemExit('사용법: steps.py search final "<조합 이름>"')
+            log = "eval_search_final"
+            if os.path.exists(os.path.join(ROOT, log + ".log")) and os.path.getsize(os.path.join(ROOT, log + ".log")) > 0:
+                raise SystemExit(f"{log}.log 가 이미 있습니다. 한 번만 잽니다.")
+            sets = [f"{t}={os.path.join(fin, k)}|{os.path.join(fin, k, 'gold.json')}|all" for k, t in (("nikl_sns", "SNS새세트"), ("nikl_blog", "블로그새세트"))]
+            open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
+            run(["tools/combo_search.py", "--models", models, "--sets", ",".join(sets), "--only", sys.argv[3]], log)
+        else:
+            sets = [f"카톡400={D}\\ksef_clean|{D}\\gold\\gold.json|all", f"공개대화={D}\\ext_kakao|{D}\\ext_gold\\gold.json|all"]
+            for k, t in (("nikl_sns", "SNS"), ("nikl_blog", "블로그"), ("klue", "KLUE"), ("schift", "문서"), ("townboy", "안내문")):
+                if os.path.exists(os.path.join(pub, k, "gold.json")):
+                    sets.append(f"{t}={os.path.join(pub, k)}|{os.path.join(pub, k, 'gold.json')}|all")
+            open(os.path.join(ROOT, "eval_search.log"), "w", encoding="utf-8").close()
+            run(["tools/combo_search.py", "--models", models, "--sets", ",".join(sets), "--top", "30",
+                 "--out", os.path.join(ROOT, "eval_search.json")], "eval_search")
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":
