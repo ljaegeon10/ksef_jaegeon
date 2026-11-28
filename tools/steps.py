@@ -693,12 +693,19 @@ def main():
         if os.path.exists(os.path.join(ROOT, "ner_v16_distill", "config.json")):
             models += ",v16=./ner_v16_distill"
             combos.insert(2, "단독 v16 @0.5")
-        sets = [f"공개대화={D}\\ext_kakao|{D}\\ext_gold\\gold.json|all", f"카톡400={D}\\ksef_clean|{D}\\gold\\gold.json|all"]
-        for k, t in (("gold3", "새카톡gold3"), ("gold4", "새카톡gold4")):  # gold4 는 분석만 (이미 한 번 쓴 세트, 결과로 고르지 않음)
-            if os.path.exists(os.path.join(D, k, "gold.json")):
-                sets.append(f"{t}={D}\\ksef_clean|{D}\\{k}\\gold.json|all")
-        open(os.path.join(ROOT, "eval_errors.log"), "w", encoding="utf-8").close()
-        run(["tools/combo_search.py", "--models", models, "--sets", ",".join(sets), "--only", ";".join(combos), "--analyze", "2000"], "eval_errors")
+        log = "eval_errors"
+        if step == "ext2":  # 새 공개 대화(ext_gold2, 이미 한 번 잰 세트): 무엇을 놓쳤는지 분석만, 결과로 고르지 않음
+            need(D + r"\ext_gold2\gold.json")
+            combos.append("단독 ps @0.5")
+            sets = [f"새공개대화={D}\\ext_kakao|{D}\\ext_gold2\\gold.json|all"]
+            log = "eval_errors_ext2"
+        else:
+            sets = [f"공개대화={D}\\ext_kakao|{D}\\ext_gold\\gold.json|all", f"카톡400={D}\\ksef_clean|{D}\\gold\\gold.json|all"]
+            for k, t in (("gold3", "새카톡gold3"), ("gold4", "새카톡gold4")):  # gold4 는 분석만 (이미 한 번 쓴 세트, 결과로 고르지 않음)
+                if os.path.exists(os.path.join(D, k, "gold.json")):
+                    sets.append(f"{t}={D}\\ksef_clean|{D}\\{k}\\gold.json|all")
+        open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
+        run(["tools/combo_search.py", "--models", models, "--sets", ",".join(sets), "--only", ";".join(combos), "--analyze", "2000"], log)
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":
