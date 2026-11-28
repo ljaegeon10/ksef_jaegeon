@@ -421,6 +421,22 @@ def main():
             run(["tools/eval_gold.py"] + args, log)
         else:
             raise SystemExit("사용법: steps.py unseenprec eval | ext <검토 기준> <걸러내기>")
+    elif job == "weighted":  # 정답 세트가 '이름 든 줄'을 일부러 많이 뽑아서 생기는 정밀도 차이를 되돌린 점수 (전체 대화 기준)
+        need("ner_v13_ps/config.json")
+        log = "eval_weighted"
+        open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
+        base = ["--ner", "ps=./ner_v13_ps,n11=./ner_v11_nikl", "--trim", "A"]
+        jobs = [("우리 카톡 새 400줄 (gold3)", ["--src", D + r"\ksef_clean", "--gold", D + r"\gold3\gold.json", "--split", "test",
+                                               "--strata-abc", D + r"\ksef_v7"] + base +
+                 ["--prop-spec", "ps:3:0.5", "--prop-onto", "ps (sentence) NER + 필터"])]
+        if step:  # 공개 대화 정답을 만들 때 쓴 --abc 폴더를 알면 같이 보정
+            jobs.append(("공개 대화 500줄", ["--src", D + r"\ext_kakao", "--gold", D + r"\ext_gold\gold.json", "--split", "all",
+                                          "--strata-abc", step] + base))
+        for title, args in jobs:
+            print(f"\n===== {title} =====", flush=True)
+            with open(os.path.join(ROOT, log + ".log"), "a", encoding="utf-8") as f:
+                f.write(f"\n===== {title} =====\n")
+            run(["tools/eval_gold.py"] + args, log)
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":

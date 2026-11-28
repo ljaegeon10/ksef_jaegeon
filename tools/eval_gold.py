@@ -603,10 +603,10 @@ def main():
     if a.strata_abc:
         global WEIGHTS
         from kakao_convert import align
-        A2 = read(os.path.join(find_dir(a.strata_abc, "오리지널"), "test.jsonl"))
-        B2 = read(os.path.join(find_dir(a.strata_abc, "제거"), "test.jsonl"))
+        A2 = read(os.path.join(find_dir(a.strata_abc, "오리지널"), src_split + ".jsonl"))
+        B2 = read(os.path.join(find_dir(a.strata_abc, "제거"), src_split + ".jsonl"))
         if A2 != lines_all:
-            raise SystemExit("--strata-abc 의 오리지널 test 가 --src 와 다릅니다")
+            raise SystemExit(f"--strata-abc 의 오리지널 {src_split} 가 --src 와 다릅니다 (정답 세트를 만들 때 쓴 --abc 폴더를 주세요)")
         pos = [any(lab == "PER" for *_, lab in (align(x, y) or [])) and x.strip() != "" for x, y in zip(A2, B2)]
         N = {True: sum(pos), False: sum(1 for t, p in zip(A2, pos) if not p and len(t.strip()) >= 2)}
         n = {True: sum(pos[r["i"]] for r in rows), False: sum(not pos[r["i"]] for r in rows)}
