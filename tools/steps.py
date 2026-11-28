@@ -355,6 +355,21 @@ def main():
                  "--bootstrap", "2000", "--bootstrap-ref", "ps (sentence) NER + 필터 + 전파 ps(3+,0.5+)"], log)
         else:
             raise SystemExit("사용법: steps.py combo eval | gold3 <검토 기준> <유지 기준>")
+    elif job == "baseline":  # '예전' 모델(v2 = M2: KLUE + 합성 채팅 문장)을 새 세트들에서 재어 예전과 지금을 같은 자로 비교
+        need("ner_v2_chat/config.json")
+        pub = D + r"\public_eval"
+        log = "eval_baseline_v2"
+        open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
+        sets = [("nikl_sns", "국립국어원 SNS"), ("nikl_blog", "국립국어원 블로그"), ("klue", "KLUE 검증"),
+                ("schift", "문서 벤치마크"), ("townboy", "합성 안내문·설문")]
+        for name, title in sets:
+            if not os.path.exists(os.path.join(pub, name, "gold.json")):
+                continue
+            print(f"\n===== {title} =====", flush=True)
+            with open(os.path.join(ROOT, log + ".log"), "a", encoding="utf-8") as f:
+                f.write(f"\n===== {title} =====\n")
+            run(["tools/eval_gold.py", "--src", os.path.join(pub, name), "--gold", os.path.join(pub, name, "gold.json"), "--split", "all",
+                 "--ner", "v2=./ner_v2_chat", "--trim", "A", "--join-space"], log)
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":
