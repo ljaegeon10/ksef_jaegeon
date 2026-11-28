@@ -576,6 +576,35 @@ def main():
             compare = ["단독 n11 @0.5", "단독 ps @0.5", "검토 ps→n11 @0.5 통과0.99"]
             only = ";".join([sys.argv[3]] + [c for c in compare if c != sys.argv[3]])
             run(["tools/combo_search.py", "--models", models, "--sets", ",".join(sets), "--only", only, "--goal", "0.9,0.7"], log)
+        elif step == "chat":  # 처음 본 대화 위주: 증류 모델(v16)까지 다섯 모델로 조합을 다시 찾고, 공개 대화 F1 순으로 고른다
+            if os.path.exists(os.path.join(ROOT, "ner_v16_distill", "config.json")):
+                models += ",v16=./ner_v16_distill"
+            sets = [f"공개대화={D}\\ext_kakao|{D}\\ext_gold\\gold.json|all", f"카톡400={D}\\ksef_clean|{D}\\gold\\gold.json|all"]
+            js = os.path.join(ROOT, "eval_search_chat.json")
+            open(os.path.join(ROOT, "eval_search_chat.log"), "w", encoding="utf-8").close()
+            run(["tools/combo_search.py", "--models", models, "--sets", ",".join(sets), "--goal", "0.9,0.7", "--top", "10", "--out", js],
+                "eval_search_chat", show=False)
+            # 미리 정한 규칙: 두 대화 모두 R>=0.9, P>=0.7 인 조합 중 공개 대화 F1 최고 (같으면 모델 수가 적은 것)
+            run(["tools/combo_query.py", "--json", js, "--sets", "공개대화,카톡400", "--min-r", "0.9", "--min-p", "0.7",
+                 "--rank", "공개대화:F1", "--top", "20"], "eval_search_chat")
+            # 참고: 재현율 조건 없이 공개 대화 F1 만 본 순서
+            run(["tools/combo_query.py", "--json", js, "--sets", "공개대화", "--min-r", "0", "--min-p", "0",
+                 "--rank", "공개대화:F1", "--top", "10"], "eval_search_chat")
+        elif step == "ext2":  # 새 공개 대화 정답(ext_gold2)에서 chat 으로 고른 조합을 한 번만
+            if len(sys.argv) < 4:
+                raise SystemExit('사용법: steps.py search ext2 "<조합 이름>"')
+            if os.path.exists(os.path.join(ROOT, "ner_v16_distill", "config.json")):
+                models += ",v16=./ner_v16_distill"
+            log = "eval_search_ext2"
+            g = D + r"\ext_gold2\gold.json"
+            need(g)
+            if os.path.exists(os.path.join(ROOT, log + ".log")) and os.path.getsize(os.path.join(ROOT, log + ".log")) > 0:
+                raise SystemExit(f"{log}.log 가 이미 있습니다. 한 번만 잽니다.")
+            open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
+            compare = ["단독 v16 @0.5", "평균 n11+ps+v14 @0.5", "단독 n11 @0.5", "단독 ps @0.5"]
+            only = ";".join([sys.argv[3]] + [c for c in compare if c != sys.argv[3]])
+            run(["tools/combo_search.py", "--models", models, "--sets", f"새공개대화={D}\\ext_kakao|{g}|all",
+                 "--only", only, "--goal", "0.9,0.7"], log)
         elif step == "gold4":  # 새 카톡 정답(gold4)에서 미리 정한 조합을 한 번만 (gold4 를 보기 전에 정함)
             pick = "평균 n11+ps+v14 @0.5"  # query 의 [조건 2] (채팅 2종 + 정형 3종 모두 R>=0.9, P>=0.7) 에서 평균 F1 최고
             log = "eval_search_gold4"
