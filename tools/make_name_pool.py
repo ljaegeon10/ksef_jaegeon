@@ -50,6 +50,8 @@ def spans(tokens, tags):
             cur = [i, i + 1]
         elif g == "I-PS" and cur:
             cur[1] = i + 1
+        elif cur and tokens[i].isspace() and i + 1 < len(tags) and tags[i + 1] == "I-PS":
+            continue  # 이름 안의 공백 (테일러 스위프트): 공백에 O 가 붙어 있어도 이어서 하나의 이름으로
         else:
             if cur:
                 out.append(cur)
