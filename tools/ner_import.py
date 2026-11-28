@@ -93,10 +93,12 @@ def nikl_kind(label):
     return k if k in KLUE else None
 
 
-def read_nikl(path, stats):
-    """-> (글자들, 표지들) 문장 단위. 사람 이름의 위치를 맞추지 못한 문장은 뺀다."""
+def read_nikl(path, stats, with_meta=False, quiet=False):
+    """-> (글자들, 표지들) 문장 단위. 사람 이름의 위치를 맞추지 못한 문장은 뺀다.
+    with_meta: (글자들, 표지들, 문서 메타데이터 dict) 를 낸다 (순서와 거르는 기준은 같으므로 출력 jsonl 의 줄 번호와 맞는다)."""
     for f in files_of(path, ".json"):
-        print(f"읽는 중: {os.path.basename(f)}")
+        if not quiet:
+            print(f"읽는 중: {os.path.basename(f)}")
         data = json.load(open(f, encoding="utf-8-sig"))
         docs = data.get("document", []) if isinstance(data, dict) else data
         for doc in docs:
@@ -141,7 +143,7 @@ def read_nikl(path, stats):
                 if not ok:
                     stats["sent_dropped_ps_unaligned"] += 1
                     continue
-                yield list(text), tags
+                yield (list(text), tags, doc.get("metadata") or {}) if with_meta else (list(text), tags)
 
 
 def main():
