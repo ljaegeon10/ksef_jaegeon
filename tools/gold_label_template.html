@@ -38,7 +38,11 @@ button,select{font:inherit;color:inherit;background:var(--card);border:1px solid
   <div id="list"></div>
 </main>
 <script>
-const D = /*__DATA__*/null, R = D.rows, KEY = "ksef_gold:" + (D.mode || "") + D.seed + ":" + R.length;
+// 브라우저에 진행 상황을 기억하는 열쇠: 줄 수와 시드만 쓰면 다른 세트(예: test 쪽과 train 쪽)가 같은 열쇠를 써서
+// 예전 세트의 표시가 새 세트에 엉뚱하게 덮인다. 그래서 줄 해시와 출처까지 넣는다.
+const D = /*__DATA__*/null, R = D.rows,
+  KEY = "ksef_gold:" + (D.mode || "") + D.seed + ":" + R.length + ":" + ((D.meta && D.meta.from_split) || "test") + ":" +
+        R.map(r => r.h).join("").slice(0, 40) + ":" + (R.length ? R[R.length - 1].h : "");
 const isDone = k => st[k] ? !!st[k].done : !!R[k].done0;  // 다시 보기 모드: 처음부터 확인된 줄은 done0
 let st = {};
 try { st = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
