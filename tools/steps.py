@@ -437,6 +437,47 @@ def main():
             with open(os.path.join(ROOT, log + ".log"), "a", encoding="utf-8") as f:
                 f.write(f"\n===== {title} =====\n")
             run(["tools/eval_gold.py"] + args, log)
+    elif job == "v14":  # 국립국어원 말뭉치 중 SNS(트위터·인스타그램·페이스북·카페·커뮤니티) 문장만으로 다시 학습 (평가 문장 제외)
+        kinds = EX + r"\nikl2020_kinds.txt"
+        sns = EX + r"\nikl_sns160.jsonl"
+        pub = D + r"\public_eval"
+        if step == "prep":
+            need(EX + r"\nikl2020.jsonl")
+            if not os.path.exists(kinds):
+                run(["tools/make_nikl_test.py", "--src", NIKL, "--jsonl", EX + r"\nikl2020.jsonl", "--kinds-out", kinds, "--kinds-only"], "prep_v14")
+            excl = ",".join(os.path.join(pub, k, "오리지널", "test.jsonl") for k in ("nikl_sns", "nikl_blog")
+                            if os.path.exists(os.path.join(pub, k, "오리지널", "test.jsonl")))
+            run(["tools/ner_sample.py", "--src", EX + r"\nikl2020.jsonl", "--kinds", kinds, "--only-kind", "sns",
+                 "--exclude-texts", excl, "--n-ps", "80000", "--n-neg", "80000", "--out", sns], "prep_v14")
+        elif step == "train":
+            need(sns)
+            train("ner_v14_sns", [EX + r"\chat_real.jsonl", sns], "train_v14")
+        elif step == "eval":  # 우리 카톡 400줄: ps 와 비교, v14 가 제안하는 검토식도
+            need("ner_v14_sns/config.json")
+            eval_dev([("ps", "ner_v13_ps"), ("v14", "ner_v14_sns"), ("n11", "ner_v11_nikl")], "eval_v14_dev",
+                     ["--trim", "A", "--cascade", "v14+n11", "--cascade-thresh", "0.02,0.1", "--cascade-keep", "0.99",
+                      "--breakdown", "--fp-breakdown", "--bootstrap", "2000", "--bootstrap-ref", "ps (sentence) NER + 필터"])
+        elif step == "ext":  # 공개 대화와 국립국어원 SNS·블로그 평가 세트에서 한 번
+            need("ner_v14_sns/config.json")
+            log = "eval_v14_ext"
+            path = os.path.join(ROOT, log + ".log")
+            if os.path.exists(path) and os.path.getsize(path) > 0:
+                raise SystemExit(f"{log}.log 가 이미 있습니다. 한 번만 잽니다.")
+            open(path, "w", encoding="utf-8").close()
+            base = ["--ner", "ps=./ner_v13_ps,v14=./ner_v14_sns,n11=./ner_v11_nikl", "--trim", "A",
+                    "--cascade", "v14+n11", "--cascade-thresh", "0.02", "--cascade-keep", "0.99", "--fp-breakdown",
+                    "--bootstrap", "2000", "--bootstrap-ref", "ps (sentence) NER + 필터"]
+            sets = [("공개 대화 500줄", ["--src", D + r"\ext_kakao", "--gold", D + r"\ext_gold\gold.json", "--split", "all"])]
+            for k, title in (("nikl_sns", "국립국어원 SNS (평가 문장, 학습에서 뺌)"), ("nikl_blog", "국립국어원 블로그")):
+                if os.path.exists(os.path.join(pub, k, "gold.json")):
+                    sets.append((title, ["--src", os.path.join(pub, k), "--gold", os.path.join(pub, k, "gold.json"), "--split", "all"]))
+            for title, src in sets:
+                print(f"\n===== {title} =====", flush=True)
+                with open(path, "a", encoding="utf-8") as f:
+                    f.write(f"\n===== {title} =====\n")
+                run(["tools/eval_gold.py"] + src + base, log)
+        else:
+            raise SystemExit("사용법: steps.py v14 prep|train|eval|ext")
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":

@@ -53,12 +53,31 @@ def main():
     ap.add_argument("--n-neg", type=int, default=50000, help="사람 이름이 없는 문장 수")
     ap.add_argument("--drop-surname", type=float, default=0.0)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--kinds", default=None, help="make_nikl_test.py --kinds-out 으로 만든 줄별 출처 파일")
+    ap.add_argument("--only-kind", default=None, help="이 출처의 문장만 뽑는다 (예: sns)")
+    ap.add_argument("--exclude-texts", default="",
+                    help="이 파일들(오리지널/test.jsonl 꼴의 {'text'} 줄 또는 tokens 줄)에 있는 문장은 뽑지 않는다, 쉼표로 (평가 세트)")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
-    ps, neg = [], []
+    kinds = open(a.kinds, encoding="utf-8").read().split("\n") if a.kinds else None
+    excl = set()
+    for f in [x.strip() for x in a.exclude_texts.split(",") if x.strip()]:
+        for l in open(f, encoding="utf-8"):
+            if l.strip():
+                r = json.loads(l)
+                excl.add(r["text"] if "text" in r else "".join(r["tokens"]))
+    ps, neg, n_ex = [], [], 0
     for k, line in enumerate(open(a.src, encoding="utf-8")):
-        if line.strip():
-            (ps if '"B-PS"' in line else neg).append(k)
+        if not line.strip():
+            continue
+        if a.only_kind and (kinds is None or k >= len(kinds) or kinds[k] != a.only_kind):
+            continue
+        if excl and "".join(json.loads(line)["tokens"]) in excl:
+            n_ex += 1
+            continue
+        (ps if '"B-PS"' in line else neg).append(k)
+    if excl:
+        print(f"평가 세트와 같은 문장 {n_ex}개를 뺐다")
     rng = random.Random(a.seed)
     pick = set(rng.sample(ps, min(a.n_ps, len(ps)))) | set(rng.sample(neg, min(a.n_neg, len(neg))))
     rng2 = random.Random(a.seed + 1)  # 성 떼기 전용: 문장 고르기에 영향을 주지 않는다
