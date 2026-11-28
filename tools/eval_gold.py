@@ -439,6 +439,30 @@ class HubTagger:
         return out
 
 
+def print_fp_breakdown(lines, gold, preds):
+    """예측한 이름의 꼴별 정밀도 (정확 일치 / 예측 수). 이름 글자는 출력하지 않는다."""
+    from collections import defaultdict
+    labels = list(preds)
+    for axis, title in ((0, "예측 길이"), (1, "뒤에 붙는 말"), (2, "문장 안 위치")):
+        tot = {lab: defaultdict(int) for lab in labels}
+        hit = {lab: defaultdict(int) for lab in labels}
+        cats = set()
+        for lab in labels:
+            for t, g, p in zip(lines, gold, preds[lab]):
+                gs = set(map(tuple, g))
+                for s0, e0 in p:
+                    c = name_shape(t, s0, e0)[axis]
+                    cats.add(c)
+                    tot[lab][c] += 1
+                    hit[lab][c] += (s0, e0) in gs
+        print(f"\n[정밀도: {title}별]  각 칸 = 정밀도 (예측 수)")
+        w = max(len(c) for c in cats) if cats else 4
+        print(f"{'':<{w}}  " + "  ".join(f"{lab[:22]:>22}" for lab in labels))
+        for c in sorted(cats, key=lambda z: -sum(tot[l][z] for l in labels)):
+            print(f"{c:<{w}}  " + "  ".join(
+                f"{(hit[l][c] / tot[l][c] if tot[l][c] else float('nan')):>15.3f} ({tot[l][c]:>4})" for l in labels))
+
+
 class Fixed:
     """이미 계산한 NER 결과를 Detector 에 넘기기 위한 껍데기."""
     def __init__(self, spans):
@@ -511,6 +535,14 @@ def main():
     ap.add_argument("--prop-count", default="2,3,5", help="자동 목록에 넣을 최소 탐지 횟수, 쉼표로 여러 개는 dev/all 에서만")
     ap.add_argument("--prop-ratio", default="0.3,0.5,0.7",
                     help="자동 목록에 넣을 최소 비율 (그 문자열이 나온 횟수 중 모델이 이름으로 잡은 비율: 일반 단어 겸용을 거른다)")
+    ap.add_argument("--cascade", default=None,
+                    help="검토식 두 모델: 제안+검토 (예: ps+n11). 재현율이 높은 '제안' 모델이 찾은 이름마다, 정밀도가 높은 '검토' 모델이 "
+                         "그 자리에 준 인명 확률이 --cascade-thresh 이상일 때만 남긴다. 제안 모델이 아주 확신하면(--cascade-keep 이상) "
+                         "검토와 관계없이 남긴다. '검토 + 검토 모델 단독' 행은 검토 모델이 찾은 이름도 모두 더한 것")
+    ap.add_argument("--cascade-thresh", default="0.01,0.05,0.1,0.2,0.3,0.5", help="쉼표로 여러 개는 dev/all 에서만")
+    ap.add_argument("--cascade-keep", default="off,0.99,0.95", help="제안 모델 확신 하한 (off = 쓰지 않음), 쉼표로 여러 개는 dev/all 에서만")
+    ap.add_argument("--fp-breakdown", action="store_true",
+                    help="예측한 이름의 꼴(길이·뒤에 붙는 말·위치)별 정밀도를 숫자로 본다: 어떤 꼴에서 오탐이 나는지")
     ap.add_argument("--join-space", action="store_true",
                     help="우리 NER 결과에서 공백을 사이에 둔 이름 조각(B·I 표지)을 한 이름으로 묶는다 ('도널드 트럼프'). "
                          "공개 모델(--hub-ner)은 원래 이렇게 묶으므로, 뉴스처럼 띄어 쓴 외국 이름이 많은 자료에서 공정하게 비교할 때 쓴다")
@@ -601,7 +633,7 @@ def main():
             variants.append((f" [자동 애매 <{t} · {k}개]", nv))
 
     res, raws, keep_taggers, extra_raws, preds_for_breakdown, confs = {}, {}, {}, {}, {}, {}
-    filts = {}
+    filts, cascade_probs = {}, {}
     avg_pairs = [q.strip().split("+") for q in a.avg.split(",")] if a.avg else []  # 여러 쌍 가능: v2+m4,v2+n
     if any(len(q) != 2 for q in avg_pairs):
         ap.error("--avg 는 x+y 꼴, 여러 쌍은 쉼표로 (예: v2+m4,v2+n)")
@@ -621,6 +653,8 @@ def main():
             key = f"{label} ({ner.mode}" + (f", bias {b:+.1f})" if a.sweep or b else ")")
             if a.lexicon and label == a.lexicon_model and not a.sweep:
                 lex_rows = (key, filt, ner.token_probs(lines))
+            if a.cascade and label in a.cascade.split("+") and not a.sweep:
+                cascade_probs[label] = ner.token_probs(lines)
             if a.propagate and label == a.propagate and not a.sweep:
                 tr = os.path.join(find_dir(a.src, "오리지널"), "train.jsonl")
                 corpus = lines_all + (read(tr) if os.path.exists(tr) else [])
@@ -835,6 +869,30 @@ def main():
                 res[name] = score(gold, out)
                 preds_for_breakdown[f"{key} + 전파 ({k_min}, {r_min:.1f})"] = out
                 print(f"  횟수 {k_min}+ · 비율 {r_min:.1f}+ : 자동 목록 {len(auto)}개, 이 정답 세트에 더한 자리 {added}곳")
+    if a.cascade:
+        prop, rev = [x.strip() for x in a.cascade.split("+")]
+        if prop not in cascade_probs or rev not in cascade_probs:
+            ap.error("--cascade 의 두 이름은 --ner 에 있어야 합니다 (문장 단위 모델)")
+        c_th = [float(x) for x in a.cascade_thresh.split(",")]
+        c_keep = [None if x.strip().lower() == "off" else float(x) for x in a.cascade_keep.split(",")]
+        if len(c_th) * len(c_keep) > 1 and a.split == "test":
+            ap.error("--cascade-thresh / --cascade-keep 여러 개 비교는 dev(또는 all)에서만 쓰세요")
+        rows = []  # 줄마다 [(s, e, 제안 확신, 검토 확신)]
+        for k, (t, sp) in enumerate(zip(lines, filts[prop])):
+            (po, pp), (ro, rp) = cascade_probs[prop][k], cascade_probs[rev][k]
+            rows.append([(s0, e0, span_conf(po, pp, s0, e0), span_conf(ro, rp, s0, e0)) for s0, e0 in sp])
+        for kp in c_keep:
+            for th in c_th:
+                kept = [[(s0, e0) for s0, e0, cp, cr in r if cr >= th or (kp is not None and cp >= kp)] for r in rows]
+                both = [sorted(set(x) | {y for y in fr if not any(y[0] < e and s0 < y[1] for s0, e in x)})
+                        for x, fr in zip(kept, filts[rev])]
+                tag = f"검토 {rev} ≥ {th:.2f}" + (f", {prop} ≥ {kp:.2f} 이면 유지" if kp is not None else "")
+                res[f"{prop} 제안 → {tag}"] = score(gold, kept)
+                res[f"{prop} 제안 → {tag} + {rev} 단독"] = score(gold, both)
+                preds_for_breakdown[f"{prop}→{rev} {th:.2f}" + (f" 유지{kp:.2f}" if kp is not None else "")] = kept
+                preds_for_breakdown[f"{prop}→{rev} {th:.2f}" + (f" 유지{kp:.2f}" if kp is not None else "") + f" +{rev}"] = both
+        n_fp = sum(1 for r, g in zip(rows, gold) for s0, e0, _, _ in r if (s0, e0) not in set(map(tuple, g)))
+        print(f"\n[검토식] {prop} 가 제안한 이름 {sum(map(len, rows))}개 (그중 정답과 정확히 다른 것 {n_fp}개)를 {rev} 가 검토")
     if a.union:
         from collections import Counter
         for combo in a.union.split(","):
@@ -892,6 +950,8 @@ def main():
                 res[f"{lab} + 끝말 정리 {kind}"] = score(gold, [trim_suffix(t, p, kind) for t, p in zip(lines, pred)])
     if a.breakdown:
         print_breakdown(lines, gold, preds_for_breakdown)
+    if a.fp_breakdown:
+        print_fp_breakdown(lines, gold, preds_for_breakdown)
     if a.bootstrap:
         print_bootstrap(gold, preds_for_breakdown, a.bootstrap_ref, a.bootstrap)
     if a.review:
