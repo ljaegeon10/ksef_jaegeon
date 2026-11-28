@@ -380,6 +380,65 @@ def print_bootstrap(gold, preds, ref, n_boot=2000, seed=0):
         print(f"  {k:<{w}}  F1 {f1(per[k], range(n)):.3f} [{lo:.3f}, {hi:.3f}]{tag}")
 
 
+HUB_PERSON = {"private_person", "NAME", "PS_NAME", "PS", "PER", "PERSON"}
+
+
+class HubTagger:
+    """허깅페이스에 공개된 토큰 분류 모델을 그대로 불러 사람 이름 구간만 뽑는다 (비교 기준용).
+    표지 꼴이 달라도 되게 한다: B-/I-(BIO), B-/I-/E-/S-(BIOES), 접두사 없는 꼴. 사람 이름 표지는 HUB_PERSON 또는 --hub-ner 에 적은 것."""
+
+    def __init__(self, repo, device, person=None, max_len=256):
+        import torch
+        from transformers import AutoModelForTokenClassification, AutoTokenizer
+        self.torch = torch
+        self.tok = AutoTokenizer.from_pretrained(repo)
+        self.model = AutoModelForTokenClassification.from_pretrained(repo).to(device).eval()
+        self.device, self.max_len = device, max_len
+        self.person = set(person) if person else HUB_PERSON
+        self.id2 = {int(k): v for k, v in self.model.config.id2label.items()}
+        if not any(self._split(v)[1] in self.person for v in self.id2.values()):
+            raise SystemExit(f"{repo}: 사람 이름 표지를 찾지 못했습니다. 표지 목록: {sorted(set(self.id2.values()))[:40]}")
+
+    @staticmethod
+    def _split(name):
+        if len(name) > 2 and name[1] == "-" and name[0] in "BIES":
+            return name[0], name[2:]
+        return "", name
+
+    def predict(self, lines):
+        out = []
+        with self.torch.no_grad():
+            for i in range(0, len(lines), 32):
+                b = [t if t.strip() else " " for t in lines[i:i + 32]]
+                enc = self.tok(b, truncation=True, max_length=self.max_len, padding=True, return_offsets_mapping=True,
+                               return_tensors="pt")
+                offs = enc.pop("offset_mapping").tolist()
+                ids = self.model(**{k: v.to(self.device) for k, v in enc.items()}).logits.argmax(-1).tolist()
+                for j, t in enumerate(b):
+                    spans, cur = [], None
+                    for (s0, e0), lab in zip(offs[j], ids[j]):
+                        if e0 <= s0:
+                            continue
+                        pre, kind = self._split(self.id2[lab])
+                        if kind in self.person:
+                            if cur is None or pre in ("B", "S") or s0 - cur[1] > 1:
+                                if cur:
+                                    spans.append(tuple(cur))
+                                cur = [s0, e0]
+                            else:
+                                cur[1] = e0
+                            if pre in ("E", "S"):
+                                spans.append(tuple(cur))
+                                cur = None
+                        elif cur:
+                            spans.append(tuple(cur))
+                            cur = None
+                    if cur:
+                        spans.append(tuple(cur))
+                    out.append(spans if lines[i + j].strip() else [])
+        return out
+
+
 class Fixed:
     """이미 계산한 NER 결과를 Detector 에 넘기기 위한 껍데기."""
     def __init__(self, spans):
@@ -445,6 +504,9 @@ def main():
                     help="범위가 어긋난 예측을 어긋난 꼴별로 세고, 이름 끝의 '이'·조사를 떼는 정리 규칙(A/B/C)을 적용한 점수도 잰다")
     ap.add_argument("--trim", default=None, choices=sorted(TRIM_SETS),
                     help="모든 NER 결과(사전·평균·검증 앞 단계 포함)에 끝말 정리 규칙을 먼저 적용한다 (--boundary 로 고른 규칙)")
+    ap.add_argument("--hub-ner", default=None,
+                    help="공개 모델과 비교: 이름=허브id 를 쉼표로 (예: e5=Prakani-Harness/korean-pii-e5-base). 사람 이름 표지가 "
+                         "특이하면 이름=허브id:표지1+표지2. 우리 모델과 같은 정답·같은 후처리(--trim)로 잰다")
     ap.add_argument("--lexicon", default=None,
                     help="대화방과 상관없는 이름 목록 (tools/make_generic_names.py). 목록의 이름이 나온 자리 중 --lexicon-model 의 "
                          "인명 확률이 --lexicon-thresh 이상이고 NER 이 아직 안 잡은 곳을 이름으로 더한다 (재현율 보강)")
@@ -554,6 +616,21 @@ def main():
             ner.ps_bias = 0.0
             keep_taggers[label] = ner
         del ner
+        if device.startswith("cuda"):
+            torch.cuda.empty_cache()
+
+    for item in (a.hub_ner.split(",") if a.hub_ner else []):
+        label, repo = item.split("=", 1)
+        repo, _, plabs = repo.partition(":")
+        hub = HubTagger(repo, device, plabs.split("+") if plabs else None)
+        raw = [[x for x in (strip(t, s, e) for s, e in sp) if x] for t, sp in zip(lines, hub.predict(lines))]
+        if a.trim:
+            raw = [trim_suffix(t, sp, a.trim) for t, sp in zip(lines, raw)]
+        filt = [[(s, e) for s, e in sp if not is_not_name(t[s:e])] for t, sp in zip(lines, raw)]
+        res[f"{label} (공개 모델) NER 단독"] = score(gold, raw)
+        res[f"{label} (공개 모델) NER + 필터"] = score(gold, filt)
+        preds_for_breakdown[f"{label} (공개 모델) NER + 필터"] = filt
+        del hub
         if device.startswith("cuda"):
             torch.cuda.empty_cache()
 
