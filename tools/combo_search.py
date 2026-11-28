@@ -83,6 +83,8 @@ def main():
     ap.add_argument("--no-filter", action="store_true")
     ap.add_argument("--only", default=None, help="이 조합들만 잰다 (조합 이름 그대로, 여러 개는 세미콜론으로)")
     ap.add_argument("--goal", default=None, help="재현율,정밀도 목표 (예: 0.9,0.7)")
+    ap.add_argument("--analyze", type=int, default=0,
+                    help="--only 와 함께: 부트스트랩 횟수 (예: 2000). 글마다 P/R/F1 95%% 구간, 첫 조합과의 F1 차이, 놓친 이름·헛잡음 종류")
     ap.add_argument("--top", type=int, default=25)
     ap.add_argument("--out", default=None)
     ap.add_argument("--device", default=None)
@@ -238,6 +240,33 @@ def main():
             b = max(cand, key=lambda nm: res[nm][sn]["P"]) if cand else max(res, key=lambda nm: res[nm][sn]["R"])
             z = res[b][sn]
             print(f"  {sn:<8} {'O' if cand else '-'} {b}  P {z['P']:.3f} / R {z['R']:.3f} / F1 {z['F1']:.3f}")
+    if a.analyze and a.only:
+        from err_cats import ORDER, bootstrap, count
+        cn = list(combos)
+        for sname, L, G in sets:
+            preds = {nm: combos[nm](sname, L) for nm in cn}
+            ci, diff = bootstrap(G, preds, a.analyze)
+            print(f"\n===== {sname}: 정답 이름 {sum(map(len, G))}개, 줄 {len(L)}개, 부트스트랩 {a.analyze}회 =====")
+            print(f"[95% 구간] P / R / F1 (괄호 = 구간). 차이 = '{cn[0]}' 와의 F1 차이 [구간], 구간에 0 이 없으면 우연이 아님")
+            for nm in cn:
+                r = res[nm][sname]
+                (pl, ph), (rl, rh), (fl, fh) = ci[nm]
+                tail = ""
+                if nm in diff:
+                    d, lo, hi, win = diff[nm]
+                    tail = f"   차이 {d:+.3f} [{lo:+.3f}, {hi:+.3f}] 더 높을 확률 {win:.2f}"
+                print(f"  {nm:<{w}}  P {r['P']:.3f} ({pl:.3f}-{ph:.3f})  R {r['R']:.3f} ({rl:.3f}-{rh:.3f})  F1 {r['F1']:.3f} ({fl:.3f}-{fh:.3f}){tail}")
+            cnt = {nm: count(L, G, preds[nm]) for nm in cn}
+            allg = cnt[cn[0]][2]
+            cw = max(12, max(len(x) for x in cn) // 2)
+            for title, j in (("놓친 이름 (칸 = 놓친 수, 맨 끝 = 그 종류의 정답 이름 수)", 0), ("헛잡음 (칸 = 헛잡음 수)", 1)):
+                print(f"\n[{title}]")
+                print(f"  {'종류':<34}" + "".join(f"{nm[:cw]:>{cw + 2}}" for nm in cn) + (f"{'정답 수':>10}" if j == 0 else ""))
+                for k in ORDER:
+                    vals = [cnt[nm][j].get(k, 0) for nm in cn]
+                    if not any(vals) and not (j == 0 and allg.get(k)):
+                        continue
+                    print(f"  {k:<34}" + "".join(f"{v:>{cw + 2}}" for v in vals) + (f"{allg.get(k, 0) if not k.startswith('결과') else '':>10}" if j == 0 else ""))
     if a.out:
         json.dump({"sets": names, "results": res, "avg": avg, "ok": sorted(ok)}, open(a.out, "w", encoding="utf-8"), ensure_ascii=False)
         print(f"저장: {a.out}")
