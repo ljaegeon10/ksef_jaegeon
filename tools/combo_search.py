@@ -178,7 +178,7 @@ def main():
         return out
 
     if a.only:  # 세미콜론으로 여러 개 (고른 조합 + 비교용)
-        want = [x.strip() for x in a.only.split(";") if x.strip()]
+        want = [x.strip().replace("->", "→") for x in a.only.split(";") if x.strip()]  # '->' 로 써도 됨
         miss = [x for x in want if x not in combos]
         if miss:
             raise SystemExit(f"없는 조합 이름입니다: {miss}")

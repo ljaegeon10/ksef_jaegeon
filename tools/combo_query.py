@@ -24,6 +24,7 @@ def main():
     ap.add_argument("--min-r", type=float, default=0.9)
     ap.add_argument("--min-p", type=float, default=0.7)
     ap.add_argument("--rank", default=None, help="글이름:P|R|F1 - 이 글의 이 점수 순으로 (없으면 고른 글들의 평균 정밀도 순)")
+    ap.add_argument("--names", default=None, help="이 조합들만 보기 (세미콜론으로), 조건 없이 글마다 전부")
     ap.add_argument("--models-only", default=None, help="이 모델들로만 만든 조합만 (예: ps,v16)")
     ap.add_argument("--top", type=int, default=15)
     a = ap.parse_args()
@@ -37,7 +38,18 @@ def main():
             return set(re.split("[+→]", p[2] if p[0] == "투표" else p[1]))
         res = {nm: r for nm, r in res.items() if used(nm) <= allow}
         print(f"[모델] {a.models_only} 로만 만든 조합 {len(res)}개")
+    if a.sets == "all":
+        a.sets = ",".join(d["sets"])
     sets = [s.strip() for s in a.sets.split(",")]
+    if a.names:
+        want = [x.strip().replace("->", "→") for x in a.names.split(";") if x.strip()]  # '->' 로 써도 됨
+        miss = [x for x in want if x not in res]
+        if miss:
+            print(f"이 결과 파일에 없는 조합: {miss}")
+        res = {x: res[x] for x in want if x in res}
+        if not res:
+            return
+        a.min_r = a.min_p = 0
     miss = [s for s in sets if s not in d["sets"]]
     if miss:
         raise SystemExit(f"없는 글 이름: {miss} (있는 것: {d['sets']})")
