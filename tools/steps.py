@@ -217,8 +217,17 @@ def main():
                 eval_dev([(lab, folder)], "eval_recall_propagate_" + lab,
                          ["--trim", "A", "--propagate", lab, "--prop-count", "2,3,5", "--prop-ratio", "0.3,0.5,0.7", "--breakdown",
                           "--bootstrap", "2000", "--bootstrap-ref", f"{lab} (sentence) NER + 필터"])
+        elif step == "ext":  # 공개 대화에서 한 번만: 400줄에서 고른 전파 설정 (횟수 3+, 비율 0.3+)
+            log = "eval_recall_propagate_ext"
+            open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
+            ext = ["--src", D + r"\ext_kakao", "--gold", D + r"\ext_gold\gold.json", "--split", "all"]
+            for lab, folder in (("n11", "ner_v11_nikl"), ("ps", "ner_v13_ps")):
+                need(folder + "/config.json")
+                run(["tools/eval_gold.py"] + ext + ["--ner", f"{lab}=./{folder}", "--trim", "A", "--propagate", lab,
+                     "--prop-count", "3", "--prop-ratio", "0.3", "--breakdown",
+                     "--bootstrap", "2000", "--bootstrap-ref", f"{lab} (sentence) NER + 필터"], log)
         else:
-            raise SystemExit("사용법: steps.py recall sweep|union|lexicon|propagate")
+            raise SystemExit("사용법: steps.py recall sweep|union|lexicon|propagate|ext")
     elif job == "general":  # 정돈된 글(뉴스·판결문·행정 문서·안내문)에서의 성능: 공개 자료 3종, 사전 없음
         pub = D + r"\public_eval"
         hub = ("e5=Prakani-Harness/korean-pii-e5-base,vm=vmaca123/korean-pii-ner-v3,"
