@@ -191,6 +191,28 @@ def main():
                  "--bootstrap-ref", "n11 (sentence) NER + 필터"], log)
         else:
             raise SystemExit("사용법: steps.py public eval|ext")
+    elif job == "recall":  # 재현율을 더 올리는 시도 (우리 카톡 400줄, 끝말 정리 A, 사전 없음). 기준 모델은 재현율이 높은 ps
+        need("ner_v13_ps/config.json")
+        lex = D + r"\names\names_generic.json"
+        if step == "sweep":  # ps 의 판단 기준을 낮춰 이름을 더 잡게 한다
+            eval_dev([("ps", "ner_v13_ps")], "eval_recall_sweep",
+                     ["--trim", "A", "--sweep", "--bootstrap", "2000", "--bootstrap-ref", "bias +0.0) NER + 필터"])
+        elif step == "union":  # 여러 모델이 찾은 이름을 합친다 + 어느 모델도 못 찾는 이름 수(한계)
+            models = [("ps", "ner_v13_ps"), ("n11", "ner_v11_nikl"), ("v2", "ner_v2_chat")]
+            eval_dev(models, "eval_recall_union",
+                     ["--trim", "A", "--hub-ner", "vm=vmaca123/korean-pii-ner-v3,e5=Prakani-Harness/korean-pii-e5-base",
+                      "--union", "ps+n11,ps+v2,ps+vm,ps+e5,ps+n11+v2,ps+v2+vm,ps+n11+v2+vm+e5",
+                      "--avg", "ps+v2", "--avg-thresh", "0.3,0.4,0.5", "--breakdown",
+                      "--bootstrap", "2000", "--bootstrap-ref", "ps (sentence) NER + 필터"])
+        elif step == "lexicon":  # 공개 말뭉치로 만든 이름 목록으로 놓친 이름을 보탠다
+            if not os.path.exists(lex):
+                need(EX + r"\nikl2020.jsonl")
+                run(["tools/make_generic_names.py", "--nikl", EX + r"\nikl2020.jsonl", "--klue", "--out", lex], "lexicon_build")
+            eval_dev([("ps", "ner_v13_ps")], "eval_recall_lexicon",
+                     ["--trim", "A", "--lexicon", lex, "--lexicon-model", "ps", "--lexicon-thresh", "0.01,0.02,0.05,0.1,0.2",
+                      "--breakdown", "--bootstrap", "2000", "--bootstrap-ref", "ps (sentence) NER + 필터"])
+        else:
+            raise SystemExit("사용법: steps.py recall sweep|union|lexicon")
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":

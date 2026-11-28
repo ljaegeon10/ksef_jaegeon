@@ -504,6 +504,9 @@ def main():
                     help="범위가 어긋난 예측을 어긋난 꼴별로 세고, 이름 끝의 '이'·조사를 떼는 정리 규칙(A/B/C)을 적용한 점수도 잰다")
     ap.add_argument("--trim", default=None, choices=sorted(TRIM_SETS),
                     help="모든 NER 결과(사전·평균·검증 앞 단계 포함)에 끝말 정리 규칙을 먼저 적용한다 (--boundary 로 고른 규칙)")
+    ap.add_argument("--union", default=None,
+                    help="여러 모델이 찾은 이름을 합친다 (재현율 우선): a+b 를 쉼표로 여러 개 (예: ps+n11,ps+v2+vm). 이름은 --ner 와 "
+                         "--hub-ner 의 이름. 앞에 적은 모델의 구간을 먼저 두고, 뒤 모델은 겹치지 않는 구간만 더한다")
     ap.add_argument("--hub-ner", default=None,
                     help="공개 모델과 비교: 이름=허브id 를 쉼표로 (예: e5=Prakani-Harness/korean-pii-e5-base). 사람 이름 표지가 "
                          "특이하면 이름=허브id:표지1+표지2. 우리 모델과 같은 정답·같은 후처리(--trim)로 잰다")
@@ -584,6 +587,7 @@ def main():
             variants.append((f" [자동 애매 <{t} · {k}개]", nv))
 
     res, raws, keep_taggers, extra_raws, preds_for_breakdown, confs = {}, {}, {}, {}, {}, {}
+    filts = {}
     avg_pairs = [q.strip().split("+") for q in a.avg.split(",")] if a.avg else []  # 여러 쌍 가능: v2+m4,v2+n
     if any(len(q) != 2 for q in avg_pairs):
         ap.error("--avg 는 x+y 꼴, 여러 쌍은 쉼표로 (예: v2+m4,v2+n)")
@@ -599,6 +603,7 @@ def main():
                 raw = [trim_suffix(t, sp, a.trim) for t, sp in zip(lines, raw)]
             filt = [[(s, e) for s, e in sp if not is_not_name(t[s:e])] for t, sp in zip(lines, raw)]
             raws[label] = raw
+            filts[label] = filt
             key = f"{label} ({ner.mode}" + (f", bias {b:+.1f})" if a.sweep or b else ")")
             if a.lexicon and label == a.lexicon_model and not a.sweep:
                 lex_rows = (key, filt, ner.token_probs(lines))
@@ -630,6 +635,7 @@ def main():
         res[f"{label} (공개 모델) NER 단독"] = score(gold, raw)
         res[f"{label} (공개 모델) NER + 필터"] = score(gold, filt)
         preds_for_breakdown[f"{label} (공개 모델) NER + 필터"] = filt
+        filts[label] = filt
         del hub
         if device.startswith("cuda"):
             torch.cuda.empty_cache()
@@ -772,6 +778,33 @@ def main():
                   f"\n  같은 설정으로 다시 잴 때: {o}")
         verify_grid = {n: v for n, (v, _) in grid.items()}
 
+    if a.union:
+        from collections import Counter
+        for combo in a.union.split(","):
+            labs = [x.strip() for x in combo.split("+")]
+            miss = [x for x in labs if x not in filts]
+            if miss:
+                ap.error(f"--union: {miss} 는 --ner / --hub-ner 에 없는 이름입니다")
+            out = []
+            for k in range(len(lines)):
+                sp = list(filts[labs[0]][k])
+                for lab in labs[1:]:
+                    sp += [(x, y) for x, y in filts[lab][k] if not any(x < e and s0 < y for s0, e in sp)]
+                out.append(sorted(sp))
+            key = " ∪ ".join(labs) + " 합집합"
+            res[key] = score(gold, out)
+            preds_for_breakdown[key] = out
+        # 어느 모델도 찾지 못한 이름: 합쳐도 넘을 수 없는 한계
+        allp = [set().union(*[set(map(tuple, f[k])) for f in filts.values()]) for k in range(len(lines))]
+        left, tot = Counter(), 0
+        for t, g, ps_ in zip(lines, gold, allp):
+            for s0, e0 in g:
+                if not any(x < e0 and s0 < y for x, y in ps_):
+                    tot += 1
+                    left[name_shape(t, s0, e0)[0]] += 1
+        n_gold = sum(map(len, gold))
+        print(f"\n[합집합의 한계] 모델 {len(filts)}개({', '.join(filts)}) 중 어느 것도 겹치게조차 찾지 못한 이름: {tot}개 / {n_gold}개 "
+              f"-> 겹침 기준 재현율 상한 {(n_gold - tot) / max(1, n_gold):.3f}  ({', '.join(f'{k} {v}' for k, v in left.most_common())})")
     if a.lexicon:
         lex = set(json.load(open(a.lexicon, encoding="utf-8"))["names"])
         key, filt, probs = lex_rows
