@@ -510,7 +510,7 @@ def main():
                 raise SystemExit(f"{log}.log 가 이미 있습니다. 한 번만 잽니다.")
             srcs = [(t, ["--src", os.path.join(base_dir, k), "--gold", os.path.join(base_dir, k, "gold.json"), "--split", "all"]) for k, t in sets]
         else:
-            log = "eval_unified"
+            log = "eval_unified" + ("_cascade" if "cascade" in sys.argv[2:] else "")
             srcs = [("우리 카톡 400줄", GOLD_DEV),
                     ("공개 대화", ["--src", D + r"\ext_kakao", "--gold", D + r"\ext_gold\gold.json", "--split", "all"])]
             for k, t in (("nikl_sns", "국립국어원 SNS"), ("nikl_blog", "국립국어원 블로그"), ("klue", "KLUE 뉴스·위키"),
@@ -522,12 +522,30 @@ def main():
         table = {}
         for title, src in srcs:
             out_json = os.path.join(ROOT, f"{log}_{len(table)}.json")
-            rc = run(["tools/eval_gold.py"] + src + ["--ner", ner, "--trim", "A", "--join-space", "--out", out_json], log, show=False)
+            extra = []
+            if "cascade" in sys.argv[2:] and "n11" in dict(models):  # 검토식: 재현율 높은 모델이 제안, n11 이 검토
+                prop_ = "v15" if "v15" in dict(models) and "ps" not in dict(models) else "ps"
+                extra = ["--cascade", f"{prop_}+n11", "--cascade-thresh", "0.02,0.5", "--cascade-keep", "off,0.99"]
+            rc = run(["tools/eval_gold.py"] + src + ["--ner", ner, "--trim", "A", "--join-space", "--out", out_json] + extra, log, show=False)
             if rc == 0 and os.path.exists(out_json):
                 table[title] = _j.load(open(out_json, encoding="utf-8"))["results"]
                 os.remove(out_json)
             else:
                 print(f"{title}: 실패 (종료 코드 {rc}), {log}.log 를 확인")
+        casc = sorted({k for t in table for k in table[t] if "제안 → 검토" in k}, key=lambda z: (len(z), z))
+        if casc:
+            print("\n[통합 평가: 검토식] (제안 모델의 결과는 필터 적용 후 검토, 칸 = 정확 P / R / F1)")
+            print(f"{'':<44}" + "".join(f"{t[:14]:>22}" for t in table) + f"{'평균 R':>9}{'평균 F1':>9}")
+            for key in casc:
+                cells, rs, fs = [], [], []
+                for t in table:
+                    v = table[t].get(key)
+                    if v is None:
+                        cells.append(f"{'-':>22}")
+                        continue
+                    cells.append(f"{v['P']:>10.3f}/{v['R']:.3f}/{v['F1']:.3f}")
+                    rs.append(v["R"]), fs.append(v["F1"])
+                print(f"{key[:44]:<44}" + "".join(cells) + (f"{sum(rs) / len(rs):>9.3f}{sum(fs) / len(fs):>9.3f}" if rs else ""))
         for suffix in ("NER + 필터", "NER 단독"):
             print(f"\n[통합 평가: {suffix}] 설정 = 끝말 정리 A + 공백 이름 묶기" + (" + 필터" if "필터" in suffix else "") + "   (칸 = 정확 P / R / F1)")
             print(f"{'':<8}" + "".join(f"{t[:14]:>22}" for t in table) + f"{'평균 R':>9}{'평균 F1':>9}")
