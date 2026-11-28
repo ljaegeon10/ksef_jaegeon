@@ -164,6 +164,16 @@ def main():
                      ["--trim", "A", "--breakdown", "--boundary", "--bootstrap", "2000", "--bootstrap-ref", "n11 (sentence) NER + 필터"])
         else:
             raise SystemExit("사용법: steps.py boost quick|prep|train-a|train-b|eval")
+    elif job == "public":  # 공개된 한국어 이름·개인정보 탐지 모델과 비교 (우리 카톡 400줄, 끝말 정리 A, 사전 없음)
+        hub = ("e5=Prakani-Harness/korean-pii-e5-base,vm=vmaca123/korean-pii-ner-v3,"
+               "sk=seungkukim/korean-pii-masking,leo=Leo97/KoELECTRA-small-v3-modu-ner")
+        if step == "eval":
+            need("ner_v11_nikl/config.json")
+            eval_dev([("n11", "ner_v11_nikl")], "eval_public_dev",
+                     ["--trim", "A", "--hub-ner", hub, "--breakdown", "--bootstrap", "2000",
+                      "--bootstrap-ref", "n11 (sentence) NER + 필터"])
+        else:
+            raise SystemExit("사용법: steps.py public eval")
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":
