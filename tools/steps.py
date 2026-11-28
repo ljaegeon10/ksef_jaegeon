@@ -128,6 +128,27 @@ def main():
                      ["--trim", "A", "--breakdown", "--boundary"])
         else:
             raise SystemExit("사용법: steps.py v12 prep|train|eval")
+    elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
+        lex = D + r"\names\names_generic.json"
+        if step == "build":
+            need(EX + r"\nikl2020.jsonl")
+            run(["tools/make_generic_names.py", "--nikl", EX + r"\nikl2020.jsonl", "--klue", "--out", lex], "lexicon_build")
+        elif step == "eval":
+            need(lex)
+            need("ner_v11_nikl/config.json")
+            eval_dev([("r", "ner_v7_chatreal"), ("n", "ner_v11_nikl")], "eval_lexicon_dev",
+                     ["--trim", "A", "--lexicon", lex, "--lexicon-model", "n", "--lexicon-thresh", "0.05,0.1,0.2,0.3,0.5",
+                      "--breakdown"])
+        elif step == "ext":  # 공개 대화에서 한 번만 (기준값은 eval 에서 규칙으로 고른 하나)
+            if len(sys.argv) < 4:
+                raise SystemExit("사용법: steps.py lexicon ext <기준값>")
+            log = "eval_lexicon_ext"
+            open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
+            run(["tools/eval_gold.py", "--src", D + r"\ext_kakao", "--gold", D + r"\ext_gold\gold.json", "--split", "all",
+                 "--ner", "r=./ner_v7_chatreal,n=./ner_v11_nikl", "--trim", "A", "--lexicon", lex, "--lexicon-model", "n",
+                 "--lexicon-thresh", sys.argv[3]], log)
+        else:
+            raise SystemExit("사용법: steps.py lexicon build|eval|ext <기준값>")
     elif job == "room":  # 새 모델을 우리 채팅방 정답에서 이름 사전 있음/없음으로 비교
         if not step:
             raise SystemExit("사용법: steps.py room <모델 폴더 이름> [끝말 정리 A|B|C]   예: steps.py room ner_v11_nikl A")

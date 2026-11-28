@@ -408,6 +408,11 @@ def main():
                     help="범위가 어긋난 예측을 어긋난 꼴별로 세고, 이름 끝의 '이'·조사를 떼는 정리 규칙(A/B/C)을 적용한 점수도 잰다")
     ap.add_argument("--trim", default=None, choices=sorted(TRIM_SETS),
                     help="모든 NER 결과(사전·평균·검증 앞 단계 포함)에 끝말 정리 규칙을 먼저 적용한다 (--boundary 로 고른 규칙)")
+    ap.add_argument("--lexicon", default=None,
+                    help="대화방과 상관없는 이름 목록 (tools/make_generic_names.py). 목록의 이름이 나온 자리 중 --lexicon-model 의 "
+                         "인명 확률이 --lexicon-thresh 이상이고 NER 이 아직 안 잡은 곳을 이름으로 더한다 (재현율 보강)")
+    ap.add_argument("--lexicon-model", default=None, help="--lexicon 에 쓸 --ner 이름 (예: n)")
+    ap.add_argument("--lexicon-thresh", default="0.05,0.1,0.2,0.3", help="쉼표로 여러 개는 dev/all 에서만")
     ap.add_argument("--review", default=None,
                     help="이 --ner 이름의 'NER + 필터' 결과에서 틀린 곳을 모두 모아 사람이 원인을 고르는 화면을 만든다 (dev/all 에서만)")
     ap.add_argument("--review-html", default="review.html", help="--review 화면 경로 (실제 대화가 들어 있음, PC 에서만)")
@@ -415,6 +420,11 @@ def main():
     ap.add_argument("--device", default=None)
     ap.add_argument("--out", default=None, help="결과 json 경로")
     a = ap.parse_args()
+    lex_th = [float(x) for x in a.lexicon_thresh.split(",")]
+    if a.lexicon and (not a.lexicon_model or a.lexicon_model not in [x.split("=", 1)[0] for x in a.ner.split(",")]):
+        ap.error("--lexicon 에는 --ner 에 있는 --lexicon-model 이름이 필요합니다")
+    if a.lexicon and len(lex_th) > 1 and a.split == "test":
+        ap.error("--lexicon-thresh 여러 개 비교는 dev(또는 all)에서만 쓰세요")
     if (a.review or a.review_summary) and a.split == "test":
         ap.error("--review 는 dev 또는 all 에서만 쓰세요 (새 평가 세트의 틀린 곳을 보면 그 세트를 다시 쓸 수 없게 됨)")
     if a.grid and a.split != "dev":
@@ -488,6 +498,8 @@ def main():
             filt = [[(s, e) for s, e in sp if not is_not_name(t[s:e])] for t, sp in zip(lines, raw)]
             raws[label] = raw
             key = f"{label} ({ner.mode}" + (f", bias {b:+.1f})" if a.sweep or b else ")")
+            if a.lexicon and label == a.lexicon_model and not a.sweep:
+                lex_rows = (key, filt, ner.token_probs(lines))
             res[f"{key} NER 단독"] = score(gold, raw)
             res[f"{key} NER + 필터"] = score(gold, filt)
             preds_for_breakdown[f"{key} NER + 필터"] = filt
@@ -643,6 +655,27 @@ def main():
                   f"\n  같은 설정으로 다시 잴 때: {o}")
         verify_grid = {n: v for n, (v, _) in grid.items()}
 
+    if a.lexicon:
+        lex = set(json.load(open(a.lexicon, encoding="utf-8"))["names"])
+        key, filt, probs = lex_rows
+        hits = []  # 줄마다 목록 이름이 나온 자리 (앞이 문장 처음이거나 한글이 아닐 때만: '김지수'의 '지수'는 이름 전체가 따로 잡힘)
+        for t in lines:
+            h = []
+            for n in (3, 2):
+                for i in range(len(t) - n + 1):
+                    if t[i:i + n] in lex and (i == 0 or not ("가" <= t[i - 1] <= "힣")) \
+                            and not any(x < i + n and i < y for x, y in h):
+                        h.append((i, i + n))
+            hits.append(h)
+        n_hits = sum(map(len, hits))
+        for th in lex_th:
+            out = []
+            for t, sp, h, (offs, pr) in zip(lines, filt, hits, probs):
+                add = [(x, y) for x, y in h if not any(x < e and s < y for s, e in sp) and span_conf(offs, pr, x, y) >= th]
+                out.append(sorted(sp + add))
+            res[f"{key} NER + 필터 + 이름 목록 (확률 {th:.2f} 이상)"] = score(gold, out)
+            preds_for_breakdown[f"{key} + 이름 목록 ({th:.2f})"] = out
+        print(f"\n이름 목록 {len(lex)}개, 이 정답 세트에서 목록 이름이 나온 자리 {n_hits}곳")
     if a.trim:
         print(f"\n(모든 NER 결과에 끝말 정리 {a.trim} 를 적용한 점수)")
     if a.boundary:
