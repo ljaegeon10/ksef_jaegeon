@@ -172,8 +172,15 @@ def main():
             eval_dev([("n11", "ner_v11_nikl")], "eval_public_dev",
                      ["--trim", "A", "--hub-ner", hub, "--breakdown", "--bootstrap", "2000",
                       "--bootstrap-ref", "n11 (sentence) NER + 필터"])
+        elif step == "ext":  # 공개 대화에서 한 번만 (설정을 고르지 않는 시험)
+            need("ner_v11_nikl/config.json")
+            log = "eval_public_ext"
+            open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
+            run(["tools/eval_gold.py", "--src", D + r"\ext_kakao", "--gold", D + r"\ext_gold\gold.json", "--split", "all",
+                 "--ner", "n11=./ner_v11_nikl", "--trim", "A", "--hub-ner", hub, "--breakdown", "--bootstrap", "2000",
+                 "--bootstrap-ref", "n11 (sentence) NER + 필터"], log)
         else:
-            raise SystemExit("사용법: steps.py public eval")
+            raise SystemExit("사용법: steps.py public eval|ext")
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":
