@@ -281,7 +281,15 @@ def main():
              ["--src", D + r"\ksef_clean", "--gold", gold3, "--split", "test", "--ner", "ps=./ner_v13_ps", "--trim", "A",
               "--propagate", "ps", "--prop-count", "3", "--prop-ratio", "0.5", "--breakdown",
               "--bootstrap", "2000", "--bootstrap-ref", "ps (sentence) NER + 필터"]),
-            ("[1-3] 참고: 새 카카오톡 대화 + 연구 대화방 사전 (운영 시나리오)",
+            ("[1-4] 새 카카오톡 대화: 검토식 재현율 우선 (ps 제안 → n11 검토 0.02, ps 0.99 이상 통과, + n11)",
+             ["--src", D + r"\ksef_clean", "--gold", gold3, "--split", "test", "--ner", "ps=./ner_v13_ps,n11=./ner_v11_nikl",
+              "--trim", "A", "--cascade", "ps+n11", "--cascade-thresh", "0.02", "--cascade-keep", "0.99",
+              "--bootstrap", "2000", "--bootstrap-ref", "ps (sentence) NER + 필터"]),
+            ("[1-5] 새 카카오톡 대화: 검토식 F1 우선 (ps 제안 → n11 검토 0.50)",
+             ["--src", D + r"\ksef_clean", "--gold", gold3, "--split", "test", "--ner", "ps=./ner_v13_ps,n11=./ner_v11_nikl",
+              "--trim", "A", "--cascade", "ps+n11", "--cascade-thresh", "0.5", "--cascade-keep", "off",
+              "--bootstrap", "2000", "--bootstrap-ref", "n11 (sentence) NER + 필터"]),
+            ("[1-3] 참고: 새 카카오톡 대화 + 연구 대화방 사전 (운영 시나리오, M4 와 사전은 이 줄들을 학습·검수에 썼으므로 부풀려진 값)",
              ["--src", D + r"\ksef_clean", "--gold", gold3, "--split", "test",
               "--ner", "v2=./ner_v2_chat,m4=./ner_v5_mix2,n11=./ner_v11_nikl", "--names", NAMES,
               "--avg", "v2+m4", "--avg-thresh", "0.6", "--trim", "A"]),
@@ -289,9 +297,11 @@ def main():
         for kind, title in (("nikl_sns", "[2] 국립국어원 말뭉치 SNS·커뮤니티 글 (학습에 안 쓴 문장)"),
                             ("nikl_blog", "[2-1] 국립국어원 말뭉치 블로그 글"), ("nikl_news", "[2-2] 국립국어원 말뭉치 기사 글")):
             if os.path.exists(os.path.join(pub, kind, "gold.json")):
-                jobs.append((title, ["--src", os.path.join(pub, kind), "--gold", os.path.join(pub, kind, "gold.json"), "--split", "all",
-                                     "--ner", "n11=./ner_v11_nikl,ps=./ner_v13_ps", "--hub-ner", hub, "--trim", "A", "--join-space",
-                                     "--breakdown", "--bootstrap", "2000", "--bootstrap-ref", "n11 (sentence) NER + 필터"]))
+                base_ = ["--src", os.path.join(pub, kind), "--gold", os.path.join(pub, kind, "gold.json"), "--split", "all",
+                         "--ner", "n11=./ner_v11_nikl,ps=./ner_v13_ps", "--trim", "A", "--join-space"]
+                jobs.append((title, base_ + ["--hub-ner", hub, "--breakdown", "--bootstrap", "2000", "--bootstrap-ref", "n11 (sentence) NER + 필터"]))
+                jobs.append((title + " · 검토식 (0.02 + 통과 0.99 / 0.50)",
+                             base_ + ["--cascade", "ps+n11", "--cascade-thresh", "0.02,0.5", "--cascade-keep", "off,0.99"]))
         for name, title in (("klue", "[3] 정돈된 글: KLUE 검증 (뉴스·위키)"), ("schift", "[3-1] 정돈된 글: 문서 벤치마크"),
                             ("townboy", "[3-2] 정돈된 글: 합성 안내문·설문")):
             if os.path.exists(os.path.join(pub, name, "gold.json")):
