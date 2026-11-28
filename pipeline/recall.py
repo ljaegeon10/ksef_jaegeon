@@ -67,3 +67,27 @@ def union(*preds):
             sp += [(x, y) for x, y in other if not any(x < e and s < y for s, e in sp)]
         out.append(sorted(sp))
     return out
+
+
+def rare_name_list(corpus, cp, min_seen, max_ratio):
+    """대화 안 걸러내기: 대화 전체에서 min_seen 번 이상 나왔는데 모델이 이름이라고 본 비율이 max_ratio 미만인 문자열.
+    '대박', '하늘'처럼 대부분 일반 단어로 쓰이는데 가끔 이름으로 잘못 잡히는 말을 찾는다 (사람 검수의 '아님' 목록을 자동으로)."""
+    c_pred = Counter(t[s:e] for t, sp in zip(corpus, cp) for s, e in sp if 1 <= e - s <= 4)
+    c_all = Counter()
+    for t in corpus:
+        for n in (1, 2, 3, 4):
+            for i in range(len(t) - n + 1):
+                w = t[i:i + n]
+                if w in c_pred and (i == 0 or not _hg(t[i - 1])):
+                    c_all[w] += 1
+    return {w for w, c in c_pred.items() if c_all[w] >= min_seen and c / max(1, c_all[w]) < max_ratio}
+
+
+def drop_names(lines, preds, rare):
+    """목록에 있는 문자열로 잡힌 구간을 버린다 -> (결과, 버린 수)."""
+    out, dropped = [], 0
+    for t, sp in zip(lines, preds):
+        keep = [(s, e) for s, e in sp if t[s:e] not in rare]
+        dropped += len(sp) - len(keep)
+        out.append(keep)
+    return out, dropped
