@@ -128,6 +128,42 @@ def main():
                      ["--trim", "A", "--breakdown", "--boundary", "--bootstrap", "2000", "--bootstrap-ref", "n11 (sentence) NER + 필터"])
         else:
             raise SystemExit("사용법: steps.py v12 prep|train|eval")
+    elif job == "boost":  # v11 의 F1 을 더 올리는 시도들 (모두 우리 카톡 400줄, 끝말 정리 A, 사전 없음)
+        ps50, given = EX + r"\nikl_ps50.jsonl", EX + r"\nikl_ps50_given.jsonl"
+        if step == "quick":  # 학습 없이: 판단 기준 옮기기(bias), 모델 확률 평균
+            need("ner_v11_nikl/config.json")
+            eval_dev([("n11", "ner_v11_nikl")], "eval_boost_sweep",
+                     ["--trim", "A", "--sweep", "--bootstrap", "2000", "--bootstrap-ref", "bias +0.0) NER + 필터"])
+            models = [("r", "ner_v7_chatreal"), ("n11", "ner_v11_nikl")]
+            pairs = ["r+n11"]
+            if os.path.exists(os.path.join(ROOT, "ner_v12_nikl_rand", "config.json")):
+                models.append(("n12", "ner_v12_nikl_rand"))
+                pairs.append("n11+n12")
+            eval_dev(models, "eval_boost_avg",
+                     ["--trim", "A", "--avg", ",".join(pairs), "--avg-thresh", "0.3,0.4,0.5,0.6", "--breakdown",
+                      "--bootstrap", "2000", "--bootstrap-ref", "n11 (sentence) NER + 필터"])
+        elif step == "prep":  # 이름이 든 문장을 절반으로 늘린 10만 문장, 그리고 같은 문장에서 성을 절반 뗀 것
+            need(EX + r"\nikl2020.jsonl")
+            base = ["tools/ner_sample.py", "--src", EX + r"\nikl2020.jsonl", "--n-ps", "50000", "--n-neg", "50000"]
+            run(base + ["--out", ps50], "prep_boost")
+            run(base + ["--drop-surname", "0.5", "--out", given], "prep_boost")
+        elif step == "train-a":
+            need(ps50)
+            train("ner_v13_ps", [EX + r"\chat_real.jsonl", ps50], "train_v13_ps")
+        elif step == "train-b":
+            need(given)
+            train("ner_v13_given", [EX + r"\chat_real.jsonl", given], "train_v13_given")
+        elif step == "eval":
+            models = [("n11", "ner_v11_nikl")]
+            for lab, folder in (("ps", "ner_v13_ps"), ("given", "ner_v13_given")):
+                if os.path.exists(os.path.join(ROOT, folder, "config.json")):
+                    models.append((lab, folder))
+            if len(models) == 1:
+                raise SystemExit("ner_v13_ps / ner_v13_given 이 없습니다. train-a, train-b 를 먼저 돌리세요.")
+            eval_dev(models, "eval_boost_v13",
+                     ["--trim", "A", "--breakdown", "--boundary", "--bootstrap", "2000", "--bootstrap-ref", "n11 (sentence) NER + 필터"])
+        else:
+            raise SystemExit("사용법: steps.py boost quick|prep|train-a|train-b|eval")
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":
