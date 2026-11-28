@@ -370,6 +370,30 @@ def main():
                 f.write(f"\n===== {title} =====\n")
             run(["tools/eval_gold.py", "--src", os.path.join(pub, name), "--gold", os.path.join(pub, name, "gold.json"), "--split", "all",
                  "--ner", "v2=./ner_v2_chat", "--trim", "A", "--join-space"], log)
+    elif job == "recallmax":  # 재현율 최대: ps + v2 합집합 (+ 대화 안 전파). 우리 카톡 400줄과 공개 대화에서
+        for folder in ("ner_v13_ps", "ner_v2_chat"):
+            need(folder + "/config.json")
+        args = ["--ner", "ps=./ner_v13_ps,v2=./ner_v2_chat", "--trim", "A", "--union", "ps+v2",
+                "--prop-spec", "ps:3:0.5", "--prop-onto", "ps (sentence) NER + 필터,합집합", "--breakdown",
+                "--bootstrap", "2000", "--bootstrap-ref", "ps (sentence) NER + 필터"]
+        log = "eval_recallmax"
+        open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
+        for title, src in (("우리 카톡 400줄", GOLD_DEV),
+                           ("공개 대화 500줄", ["--src", D + r"\ext_kakao", "--gold", D + r"\ext_gold\gold.json", "--split", "all"])):
+            print(f"\n===== {title} =====", flush=True)
+            with open(os.path.join(ROOT, log + ".log"), "a", encoding="utf-8") as f:
+                f.write(f"\n===== {title} =====\n")
+            run(["tools/eval_gold.py"] + src + args, log)
+    elif job == "finaldata":  # 재현율 우선 최종 설정으로 비식별화 데이터(원본·마스킹·가명 치환)를 만든다
+        need("ner_v13_ps/config.json")
+        out = D + (r"\ksef_final_max" if step == "max" else r"\ksef_final")
+        if os.path.exists(out):
+            raise SystemExit(f"{out} 가 이미 있습니다. 덮어쓰지 않습니다 (지우거나 이름을 바꾼 뒤 다시).")
+        cmd = ["tools/make_abc.py", "--src", D + r"\ksef_clean", "--ner", "./ner_v13_ps", "--recall-mode", "--prop", "3:0.5", "--out", out]
+        if step == "max":
+            need("ner_v2_chat/config.json")
+            cmd += ["--extra-ner", "./ner_v2_chat"]
+        run(cmd, "finaldata" + ("_max" if step == "max" else ""))
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":

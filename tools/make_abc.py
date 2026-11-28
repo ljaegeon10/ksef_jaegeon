@@ -112,6 +112,53 @@ def reuse(a):
     print(f"완료: {a.out} (오리지널·제거는 {a.reuse} 와 같은 파일, 치환만 새로 만듦. 데이터·secret.key 는 커밋/공유 금지)")
 
 
+def recall_mode_spans(a, ner, splits, device):
+    """재현율 우선 설정: (NER -> 끝말 정리 A -> 채팅 필터) 를 모델마다 하고 합친 뒤 대화 안 전파. 정규식 개인정보는 Detector 로 더한다.
+    -> ({split: [(시작, 끝, 유형)]}, 통계)"""
+    from pipeline.ner import HFTagger
+    from pipeline.name_filter import is_not_name
+    from pipeline.recall import apply_name_list, auto_name_list, trim_suffix, union
+    order = ("train", "test")
+    corpus = [t for s in order for t in splits[s]]
+    taggers = [ner]
+    for path in [x.strip() for x in a.extra_ner.split(",") if x.strip()]:
+        t = HFTagger({"person_labels": ["PS", "PER"], "max_len": 256}, device)
+        t.load(path)
+        taggers.append(t)
+        print(f"합칠 NER: {path} (입력 방식 {t.mode})")
+    filtered = 0
+    per_model = []
+    for t in taggers:
+        raw = t.predict(corpus)
+        out = []
+        for line, sp in zip(corpus, raw):
+            sp = trim_suffix(line, [(x, y) for x, y in sp if line[x:y].strip()], "A")
+            keep = [(x, y) for x, y in sp if not is_not_name(line[x:y])]
+            filtered += len(sp) - len(keep)
+            out.append(keep)
+        per_model.append(out)
+    names_ = union(*per_model)
+    added, n_list = 0, 0
+    if a.prop != "off":
+        k_min, r_min = a.prop.split(":")
+        # 전파 목록은 첫 모델(--ner)의 결과로 만든다 (평가에서 고른 설정: ps 목록, 횟수 3+, 비율 0.5+)
+        lst = auto_name_list(corpus, per_model[0], int(k_min), float(r_min))
+        n_list = len(lst)
+        names_, added = apply_name_list(corpus, names_, lst)
+    regex = Detector(None, name_filter=False)
+    res, k = {}, 0
+    for s in order:
+        rows = []
+        for line in splits[s]:
+            sp = [(x, y, "PER") for x, y in names_[k]]
+            reg = [z for z in regex.detect_many([line])[0] if z[2] != "PER"]
+            rows.append(sorted([z for z in sp if not any(z[0] < e and b < z[1] for b, e, _ in reg)] + reg))
+            k += 1
+        res[s] = rows
+    print(f"재현율 우선 설정: NER {len(taggers)}개 합침, 채팅 필터로 거른 것 {filtered}, 대화 안 전파 목록 {n_list}개 · 더한 자리 {added}")
+    return res, {"filtered": filtered, "prop_list": n_list, "prop_added": added}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--src", help="오리지널 폴더가 들어 있는 상위 폴더 (--reuse 면 불필요)")
@@ -137,6 +184,11 @@ def main():
                     help="--ner2 와 함께: 두 NER 의 인명 확률을 평균 내어 하나의 NER 처럼 쓴다 (이 값 이상이면 이름, eval_gold --avg 로 고른 값). "
                          "--unreviewed·--amb-by 는 무시된다")
     ap.add_argument("--reuse", default=None, help="기존 make_abc 출력 폴더: 오리지널·제거를 그대로 쓰고 치환만 새로 만든다")
+    ap.add_argument("--recall-mode", action="store_true",
+                    help="재현율 우선 최종 설정 (사전 없이): --ner 결과에 끝말 정리 A 와 채팅 필터를 적용하고, --extra-ner 모델들의 결과를 "
+                         "합친 뒤, 대화 전체(train+test)로 '대화 안 전파'를 한다. 정규식(전화번호·이메일 등)은 그대로 쓴다")
+    ap.add_argument("--extra-ner", default="", help="--recall-mode 에서 합칠 다른 NER 폴더, 쉼표로 (예: ./ner_v2_chat)")
+    ap.add_argument("--prop", default="3:0.5", help="--recall-mode 의 대화 안 전파 기준 횟수:비율 (off 면 쓰지 않음)")
     a = ap.parse_args()
     if not a.reuse and not (a.src and a.ner):
         ap.error("--src 와 --ner, 또는 --reuse 가 필요합니다")
@@ -175,9 +227,16 @@ def main():
         ner, ner2 = AvgTagger([ner, ner2], a.avg_thresh), None
         a.unreviewed, a.amb_by = None, "either"
         print(f"두 NER 확률 평균 (기준 {a.avg_thresh}) 을 하나의 NER 로 사용")
-    det = Detector(ner, name_filter=not a.no_name_filter, names=name_dict, strict=a.strict_names, ner2=ner2,
-                   unreviewed=a.unreviewed, ambiguous_by=a.amb_by)
-    spans = {s: det.detect_many(t) for s, t in splits.items()}
+    if a.recall_mode:
+        if name_dict or ner2 or a.avg_thresh is not None:
+            ap.error("--recall-mode 는 사전(--names)·--ner2·--avg-thresh 없이 씁니다 (대화방 사전 없이 동작하는 설정)")
+        spans, rstats = recall_mode_spans(a, ner, splits, device)
+        det = Detector(None, name_filter=False)
+        det.filtered = rstats["filtered"]
+    else:
+        det = Detector(ner, name_filter=not a.no_name_filter, names=name_dict, strict=a.strict_names, ner2=ner2,
+                       unreviewed=a.unreviewed, ambiguous_by=a.amb_by)
+        spans = {s: det.detect_many(t) for s, t in splits.items()}
 
     names = {t[x:y] for s in splits for t, sp in zip(splits[s], spans[s]) for x, y, lab in sp if lab == "PER"}
     pseudo = Pseudonymizer(load_or_create_secret(os.path.join(a.out, "secret.key")), names, a.pseudo_style)

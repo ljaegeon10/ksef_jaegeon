@@ -287,27 +287,7 @@ def summarize_review(path, gold_rows):
     print(f"  정답 세트를 고치면   P {P2:.3f} R {R2:.3f} F1 {f1(P2, R2):.3f}  (범위 차이는 표의 '겹침' 점수를 볼 것)")
 
 
-# 이름 뒤에 붙어 함께 잡히기 쉬운 말 (정답 규칙에서는 이름 범위에 넣지 않음). 긴 것부터 맞춘다.
-TRIM_SETS = {
-    "A": ["이한테", "이랑", "이가", "이는", "이를", "이도", "이의", "이네", "이야", "이"],       # '이' 로 시작하는 것만
-    "B": ["이한테", "이랑", "이가", "이는", "이를", "이도", "이의", "이네", "이야", "이",
-          "한테", "에게", "랑", "가", "는", "를", "도", "의"],                                  # A + 조사
-    "C": ["이한테", "이랑", "이가", "이는", "이를", "이도", "이의", "이네", "이야", "이",
-          "한테", "에게", "랑", "가", "는", "를", "도", "의", "아", "야"],                      # B + 부르는 말(아/야)
-}
-
-
-def trim_suffix(t, spans, kind):
-    """예측한 이름 끝에 붙은 '이'·조사를 떼어 낸다. 떼고 남은 이름이 2글자 이상일 때만 (민아·준이 같은 짧은 이름 보호)."""
-    out = []
-    for s0, e0 in spans:
-        x = t[s0:e0]
-        for suf in TRIM_SETS[kind]:
-            if x.endswith(suf) and len(x) - len(suf) >= 2:
-                e0 -= len(suf)
-                break
-        out.append((s0, e0))
-    return out
+from pipeline.recall import TRIM_SETS, trim_suffix, auto_name_list, apply_name_list  # noqa: E402
 
 
 BOUNDARY_SUFFIX = sorted(set(TRIM_SETS["C"]) | {"씨", "님", "은", "을", "아", "야", "형", "누나", "언니", "오빠", "쌤"}, key=len, reverse=True)
@@ -461,36 +441,6 @@ def print_fp_breakdown(lines, gold, preds):
         for c in sorted(cats, key=lambda z: -sum(tot[l][z] for l in labels)):
             print(f"{c:<{w}}  " + "  ".join(
                 f"{(hit[l][c] / tot[l][c] if tot[l][c] else float('nan')):>15.3f} ({tot[l][c]:>4})" for l in labels))
-
-
-def auto_name_list(corpus, cp, k_min, r_min):
-    """대화 전체에서 모델이 k_min 번 이상, 그리고 그 말이 나온 횟수 중 r_min 이상의 비율로 이름이라고 본 2~4글자 문자열."""
-    from collections import Counter
-    hg = lambda ch: "가" <= ch <= "힣"
-    c_pred = Counter(t[s:e] for t, sp in zip(corpus, cp) for s, e in sp if 2 <= e - s <= 4)
-    c_all = Counter()
-    for t in corpus:
-        for n in (2, 3, 4):
-            for i in range(len(t) - n + 1):
-                w = t[i:i + n]
-                if w in c_pred and (i == 0 or not hg(t[i - 1])):
-                    c_all[w] += 1
-    return {w for w, c in c_pred.items() if c >= k_min and c / max(1, c_all[w], c) >= r_min}
-
-
-def apply_name_list(lines, preds, names):
-    """목록의 말이 '말의 처음'에 나오고 아직 이름으로 잡히지 않은 자리를 이름으로 더한다 -> (결과, 더한 수)."""
-    hg = lambda ch: "가" <= ch <= "힣"
-    out, added = [], 0
-    for t, sp in zip(lines, preds):
-        sp = list(sp)
-        for n in (4, 3, 2):
-            for i in range(len(t) - n + 1):
-                if t[i:i + n] in names and (i == 0 or not hg(t[i - 1])) and not any(i < e and s < i + n for s, e in sp):
-                    sp.append((i, i + n))
-                    added += 1
-        out.append(sorted(sp))
-    return out, added
 
 
 class Fixed:
