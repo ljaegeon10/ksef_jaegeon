@@ -114,6 +114,20 @@ def main():
                      ["--avg", "v2+n", "--avg-thresh", "0.4,0.5,0.6", "--breakdown", "--boundary"])
         else:
             raise SystemExit("사용법: steps.py v11 inspect|prep|train|eval")
+    elif job == "v12":  # v11(국립국어원 10만 문장) + v10 의 무작위 이름 데이터: 재현율(2글자 이름)을 겨냥
+        if step == "prep":
+            sys.argv[1:3] = ["v10", "prep"]
+            return main()
+        elif step == "train":
+            need(EX + r"\chat_real_rand.jsonl")
+            need(EX + r"\nikl2020.jsonl")
+            train("ner_v12_nikl_rand", [EX + r"\chat_real_rand.jsonl", EX + r"\nikl2020.jsonl"], "train_v12", extra_max=100000)
+        elif step == "eval":
+            need("ner_v12_nikl_rand/config.json")
+            eval_dev([("r", "ner_v7_chatreal"), ("n11", "ner_v11_nikl"), ("n12", "ner_v12_nikl_rand")], "eval_v12_dev",
+                     ["--trim", "A", "--breakdown", "--boundary"])
+        else:
+            raise SystemExit("사용법: steps.py v12 prep|train|eval")
     elif job == "room":  # 새 모델을 우리 채팅방 정답에서 이름 사전 있음/없음으로 비교
         if not step:
             raise SystemExit("사용법: steps.py room <모델 폴더 이름> [끝말 정리 A|B|C]   예: steps.py room ner_v11_nikl A")
