@@ -250,6 +250,59 @@ def main():
                      "--ner", ner, "--hub-ner", hub, "--trim", "A", "--join-space", "--bootstrap", "1000", "--bootstrap-ref", "n11 (sentence) NER + 필터"], log)
         else:
             raise SystemExit("사용법: steps.py general make|eval")
+    elif job == "nikl-test":  # 국립국어원 말뭉치에서 학습에 안 쓴 문장으로 출처별(SNS·블로그·기사) 평가 세트
+        need(EX + r"\nikl2020.jsonl")
+        excl = ",".join(x for x in (EX + r"\nikl_ps50.jsonl", EX + r"\nikl_ps50_given.jsonl") if os.path.exists(x))
+        run(["tools/make_nikl_test.py", "--src", NIKL, "--jsonl", EX + r"\nikl2020.jsonl", "--exclude-files", excl,
+             "--out", D + r"\public_eval"], "nikl_test_make")
+    elif job == "final3":  # 최종 시험: 세 종류의 글에서 한 번만. 설정은 모두 미리 정한 것 (결과를 보고 바꾸지 않음)
+        log = "eval_final3"
+        path = os.path.join(ROOT, log + ".log")
+        if os.path.exists(path) and os.path.getsize(path) > 0 and step != "force":
+            raise SystemExit(f"{log}.log 가 이미 있습니다. 최종 시험은 한 번만 잽니다 (정말 다시 재려면: steps.py final3 force).")
+        pub = D + r"\public_eval"
+        gold3 = D + r"\gold3\gold.json"
+        for p_ in (gold3, os.path.join(pub, "nikl_sns", "gold.json"), os.path.join(pub, "klue", "gold.json")):
+            need(p_)
+        for folder in ("ner_v11_nikl", "ner_v13_ps"):
+            need(folder + "/config.json")
+        hub = ("e5=Prakani-Harness/korean-pii-e5-base,vm=vmaca123/korean-pii-ner-v3,"
+               "sk=seungkukim/korean-pii-masking,leo=Leo97/KoELECTRA-small-v3-modu-ner")
+        open(path, "w", encoding="utf-8").close()
+        jobs = [
+            ("[1] 새 카카오톡 대화 (연구 대화방 gold3, 사전 없음)",
+             ["--src", D + r"\ksef_clean", "--gold", gold3, "--split", "test", "--ner", "n11=./ner_v11_nikl,ps=./ner_v13_ps",
+              "--hub-ner", hub, "--trim", "A", "--breakdown", "--bootstrap", "2000", "--bootstrap-ref", "n11 (sentence) NER + 필터"]),
+            ("[1-1] 새 카카오톡 대화 + 대화 안 전파 (n11: 횟수 3+, 비율 0.3+)",
+             ["--src", D + r"\ksef_clean", "--gold", gold3, "--split", "test", "--ner", "n11=./ner_v11_nikl", "--trim", "A",
+              "--propagate", "n11", "--prop-count", "3", "--prop-ratio", "0.3", "--breakdown",
+              "--bootstrap", "2000", "--bootstrap-ref", "n11 (sentence) NER + 필터"]),
+            ("[1-2] 새 카카오톡 대화 + 대화 안 전파 (ps: 횟수 3+, 비율 0.5+)",
+             ["--src", D + r"\ksef_clean", "--gold", gold3, "--split", "test", "--ner", "ps=./ner_v13_ps", "--trim", "A",
+              "--propagate", "ps", "--prop-count", "3", "--prop-ratio", "0.5", "--breakdown",
+              "--bootstrap", "2000", "--bootstrap-ref", "ps (sentence) NER + 필터"]),
+            ("[1-3] 참고: 새 카카오톡 대화 + 연구 대화방 사전 (운영 시나리오)",
+             ["--src", D + r"\ksef_clean", "--gold", gold3, "--split", "test",
+              "--ner", "v2=./ner_v2_chat,m4=./ner_v5_mix2,n11=./ner_v11_nikl", "--names", NAMES,
+              "--avg", "v2+m4", "--avg-thresh", "0.6", "--trim", "A"]),
+        ]
+        for kind, title in (("nikl_sns", "[2] 국립국어원 말뭉치 SNS·커뮤니티 글 (학습에 안 쓴 문장)"),
+                            ("nikl_blog", "[2-1] 국립국어원 말뭉치 블로그 글"), ("nikl_news", "[2-2] 국립국어원 말뭉치 기사 글")):
+            if os.path.exists(os.path.join(pub, kind, "gold.json")):
+                jobs.append((title, ["--src", os.path.join(pub, kind), "--gold", os.path.join(pub, kind, "gold.json"), "--split", "all",
+                                     "--ner", "n11=./ner_v11_nikl,ps=./ner_v13_ps", "--hub-ner", hub, "--trim", "A", "--join-space",
+                                     "--breakdown", "--bootstrap", "2000", "--bootstrap-ref", "n11 (sentence) NER + 필터"]))
+        for name, title in (("klue", "[3] 정돈된 글: KLUE 검증 (뉴스·위키)"), ("schift", "[3-1] 정돈된 글: 문서 벤치마크"),
+                            ("townboy", "[3-2] 정돈된 글: 합성 안내문·설문")):
+            if os.path.exists(os.path.join(pub, name, "gold.json")):
+                jobs.append((title, ["--src", os.path.join(pub, name), "--gold", os.path.join(pub, name, "gold.json"), "--split", "all",
+                                     "--ner", "n11=./ner_v11_nikl,ps=./ner_v13_ps", "--hub-ner", hub, "--trim", "A", "--join-space",
+                                     "--bootstrap", "1000", "--bootstrap-ref", "n11 (sentence) NER + 필터"]))
+        for title, args in jobs:
+            print(f"\n===== {title} =====", flush=True)
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(f"\n===== {title} =====\n")
+            run(["tools/eval_gold.py"] + args, log)
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":
