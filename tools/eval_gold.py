@@ -406,6 +406,8 @@ def main():
                          "정밀도↑ 순), 없으면 재현율 최고. dev/all 에서만")
     ap.add_argument("--boundary", action="store_true",
                     help="범위가 어긋난 예측을 어긋난 꼴별로 세고, 이름 끝의 '이'·조사를 떼는 정리 규칙(A/B/C)을 적용한 점수도 잰다")
+    ap.add_argument("--trim", default=None, choices=sorted(TRIM_SETS),
+                    help="모든 NER 결과(사전·평균·검증 앞 단계 포함)에 끝말 정리 규칙을 먼저 적용한다 (--boundary 로 고른 규칙)")
     ap.add_argument("--review", default=None,
                     help="이 --ner 이름의 'NER + 필터' 결과에서 틀린 곳을 모두 모아 사람이 원인을 고르는 화면을 만든다 (dev/all 에서만)")
     ap.add_argument("--review-html", default="review.html", help="--review 화면 경로 (실제 대화가 들어 있음, PC 에서만)")
@@ -481,6 +483,8 @@ def main():
         for b in ([-2.0, -1.0, -0.5, 0.0, 0.5, 1.0, 2.0] if a.sweep else [a.ps_bias]):  # 음수 = 이름을 덜 잡음(정밀도↑)
             ner.ps_bias = b
             raw = [[x for x in (strip(t, s, e) for s, e in sp) if x] for t, sp in zip(lines, ner.predict(lines))]
+            if a.trim:
+                raw = [trim_suffix(t, sp, a.trim) for t, sp in zip(lines, raw)]
             filt = [[(s, e) for s, e in sp if not is_not_name(t[s:e])] for t, sp in zip(lines, raw)]
             raws[label] = raw
             key = f"{label} ({ner.mode}" + (f", bias {b:+.1f})" if a.sweep or b else ")")
@@ -513,6 +517,8 @@ def main():
             for t in avg_th:
                 avg.thresh = t
                 raw = [[z for z in (strip(tx, s, e) for s, e in sp) if z] for tx, sp in zip(lines, avg.predict(lines))]
+                if a.trim:
+                    raw = [trim_suffix(tx, sp, a.trim) for tx, sp in zip(lines, raw)]
                 key = f"{x}·{y} 확률 평균 (기준 {t:.2f})"
                 extra_raws[key] = raw
                 confs[key] = {(k, s, e): span_conf(offs, pr, s, e)
@@ -637,9 +643,11 @@ def main():
                   f"\n  같은 설정으로 다시 잴 때: {o}")
         verify_grid = {n: v for n, (v, _) in grid.items()}
 
+    if a.trim:
+        print(f"\n(모든 NER 결과에 끝말 정리 {a.trim} 를 적용한 점수)")
     if a.boundary:
         print_boundary(lines, gold, preds_for_breakdown)
-        for lab, pred in list(preds_for_breakdown.items()):
+        for lab, pred in ([] if a.trim else list(preds_for_breakdown.items())):
             for kind in TRIM_SETS:
                 res[f"{lab} + 끝말 정리 {kind}"] = score(gold, [trim_suffix(t, p, kind) for t, p in zip(lines, pred)])
     if a.breakdown:

@@ -116,10 +116,30 @@ def main():
             raise SystemExit("사용법: steps.py v11 inspect|prep|train|eval")
     elif job == "room":  # 새 모델을 우리 채팅방 정답에서 이름 사전 있음/없음으로 비교
         if not step:
-            raise SystemExit("사용법: steps.py room <모델 폴더 이름>   예: steps.py room ner_v11_nikl")
+            raise SystemExit("사용법: steps.py room <모델 폴더 이름> [끝말 정리 A|B|C]   예: steps.py room ner_v11_nikl A")
         need(step + "/config.json")
-        eval_dev([("v2", "ner_v2_chat"), ("m4", "ner_v5_mix2"), ("n", step)], "eval_room_" + step,
-                 ["--names", NAMES, "--avg", "v2+m4,v2+n", "--avg-thresh", "0.6"])
+        trim = sys.argv[3] if len(sys.argv) > 3 else None
+        eval_dev([("v2", "ner_v2_chat"), ("m4", "ner_v5_mix2"), ("n", step)], "eval_room_" + step + ("_trim" + trim if trim else ""),
+                 ["--names", NAMES, "--avg", "v2+m4,v2+n", "--avg-thresh", "0.6"] + (["--trim", trim] if trim else []))
+    elif job == "final":  # 고른 설정을 새 평가 세트(gold2)와 공개 대화에서 한 번만 잰다. 끝말 정리 없이 한 번, 있게 한 번.
+        if len(sys.argv) < 4:
+            raise SystemExit("사용법: steps.py final <모델 폴더 이름> <끝말 정리 A|B|C>")
+        model, trim = step, sys.argv[3]
+        need(model + "/config.json")
+        log = "eval_final_" + model
+        open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
+        test = ["--src", D + r"\ksef_clean", "--gold", D + r"\gold2\gold.json", "--split", "test"]
+        ext = ["--src", D + r"\ext_kakao", "--gold", D + r"\ext_gold\gold.json", "--split", "all"]
+        room = ["--ner", f"v2=./ner_v2_chat,m4=./ner_v5_mix2,n=./{model}", "--names", NAMES, "--avg", "v2+m4,v2+n", "--avg-thresh", "0.6"]
+        unseen = ["--ner", f"r=./ner_v7_chatreal,n=./{model}"]
+        for title, args in (("[우리 채팅방 새 평가 세트] 끝말 정리 없음", test + room),
+                            (f"[우리 채팅방 새 평가 세트] 끝말 정리 {trim}", test + room + ["--trim", trim]),
+                            ("[공개 대화, 사전 없음] 끝말 정리 없음", ext + unseen),
+                            (f"[공개 대화, 사전 없음] 끝말 정리 {trim}", ext + unseen + ["--trim", trim])):
+            print(f"\n===== {title} =====", flush=True)
+            with open(os.path.join(ROOT, log + ".log"), "a", encoding="utf-8") as f:
+                f.write(f"\n===== {title} =====\n")
+            run(["tools/eval_gold.py"] + args, log)
     else:
         raise SystemExit(__doc__)
 
