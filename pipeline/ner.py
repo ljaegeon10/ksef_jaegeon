@@ -38,10 +38,17 @@ def to_tags(text, spans):
     return tags
 
 
+# True 이면 '도널드 트럼프'처럼 공백 뒤에 이름 안쪽(I) 표지가 이어질 때 한 이름으로 묶는다 (뉴스·외국 이름).
+# 기본값 False 는 지금까지의 모든 결과와 같은 동작(공백에서 끊음). 채팅의 한국 이름에는 공백이 없어 거의 차이가 없다.
+JOIN_SPACE = False
+
+
 def decode_tags(text, tags):
     spans, cur = [], None
     for i, t in enumerate(tags):
         if text[i].isspace():
+            if JOIN_SPACE and cur is not None:
+                continue  # 공백은 건너뛰고, 다음 글자가 I 이면 같은 이름으로 이어 붙인다 (끝 위치는 글자에서만 늘어남)
             t = 0
         if t == 1 or (t == 2 and cur is None):
             if cur:

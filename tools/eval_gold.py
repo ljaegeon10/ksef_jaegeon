@@ -511,6 +511,9 @@ def main():
     ap.add_argument("--prop-count", default="2,3,5", help="자동 목록에 넣을 최소 탐지 횟수, 쉼표로 여러 개는 dev/all 에서만")
     ap.add_argument("--prop-ratio", default="0.3,0.5,0.7",
                     help="자동 목록에 넣을 최소 비율 (그 문자열이 나온 횟수 중 모델이 이름으로 잡은 비율: 일반 단어 겸용을 거른다)")
+    ap.add_argument("--join-space", action="store_true",
+                    help="우리 NER 결과에서 공백을 사이에 둔 이름 조각(B·I 표지)을 한 이름으로 묶는다 ('도널드 트럼프'). "
+                         "공개 모델(--hub-ner)은 원래 이렇게 묶으므로, 뉴스처럼 띄어 쓴 외국 이름이 많은 자료에서 공정하게 비교할 때 쓴다")
     ap.add_argument("--union", default=None,
                     help="여러 모델이 찾은 이름을 합친다 (재현율 우선): a+b 를 쉼표로 여러 개 (예: ps+n11,ps+v2+vm). 이름은 --ner 와 "
                          "--hub-ner 의 이름. 앞에 적은 모델의 구간을 먼저 두고, 뒤 모델은 겹치지 않는 구간만 더한다")
@@ -558,6 +561,10 @@ def main():
 
     import torch
     from pipeline.ner import HFTagger
+    if a.join_space:
+        import pipeline.ner as _ner
+        _ner.JOIN_SPACE = True
+        print("(우리 NER 결과에서 공백을 사이에 둔 이름 조각을 한 이름으로 묶음)")
     device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
     lines_all = read(os.path.join(find_dir(a.src, "오리지널"), "test.jsonl"))
     g = json.load(open(a.gold, encoding="utf-8"))
