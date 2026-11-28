@@ -104,7 +104,10 @@ def main():
     pick = random.Random(a.train_seed).sample(raw, a.train_max) if len(raw) > a.train_max else raw
     used |= {"".join(json.loads(l)["tokens"]) for l in pick}
     for f in [x for x in a.exclude_files.split(",") if x.strip()]:
-        used |= {"".join(json.loads(l)["tokens"]) for l in open(f.strip(), encoding="utf-8") if l.strip()}
+        for l in open(f.strip(), encoding="utf-8"):
+            if l.strip():
+                r = json.loads(l)
+                used.add(r["text"] if "text" in r else "".join(r["tokens"]))
     print(f"학습에 쓴 서로 다른 문장 {len(used)}개를 뺀다")
 
     stats = {"ne_unaligned": 0, "ne_overlap": 0, "sent_dropped_ps_unaligned": 0,

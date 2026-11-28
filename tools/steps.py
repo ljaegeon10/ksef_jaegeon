@@ -478,6 +478,70 @@ def main():
                 run(["tools/eval_gold.py"] + src + base, log)
         else:
             raise SystemExit("사용법: steps.py v14 prep|train|eval|ext")
+    elif job == "v15":  # 모든 출처(SNS+블로그)에서 이름 든 문장 8만 + 없는 문장 8만: 어떤 글에서든 쓰는 하나의 모델
+        pub, fin = D + r"\public_eval", D + r"\public_eval_final"
+        mix = EX + r"\nikl_mix160.jsonl"
+        tests = [os.path.join(d_, k, "오리지널", "test.jsonl") for d_ in (pub, fin) for k in ("nikl_sns", "nikl_blog")]
+        if step == "holdout":  # 최종 확인용 새 평가 세트: 지금까지의 모든 학습 문장과 기존 평가 문장을 빼고 뽑는다 (v15 학습 전에 만들 것)
+            need(EX + r"\nikl2020.jsonl")
+            excl = [x for x in (EX + r"\nikl_ps50.jsonl", EX + r"\nikl_ps50_given.jsonl", EX + r"\nikl_sns160.jsonl") if os.path.exists(x)]
+            excl += [t for t in tests[:2] if os.path.exists(t)]
+            run(["tools/make_nikl_test.py", "--src", NIKL, "--jsonl", EX + r"\nikl2020.jsonl", "--exclude-files", ",".join(excl),
+                 "--seed", "8", "--out", fin], "holdout_v15")
+        elif step == "prep":
+            for t in tests:
+                need(t)
+            run(["tools/ner_sample.py", "--src", EX + r"\nikl2020.jsonl", "--exclude-texts", ",".join(tests),
+                 "--n-ps", "80000", "--n-neg", "80000", "--seed", "1", "--out", mix], "prep_v15")
+        elif step == "train":
+            need(mix)
+            train("ner_v15_mix", [EX + r"\chat_real.jsonl", mix], "train_v15")
+        else:
+            raise SystemExit("사용법: steps.py v15 holdout|prep|train")
+    elif job == "unified":  # 통합 평가: 하나의 설정(끝말 정리 A + 공백 이름 묶기 + 필터)으로 모든 글 종류를 재고 한 표로 모은다
+        pub = D + r"\public_eval"
+        cands = [("n11", "ner_v11_nikl"), ("ps", "ner_v13_ps"), ("v14", "ner_v14_sns"), ("v15", "ner_v15_mix")]
+        models = [(k, v) for k, v in cands if os.path.exists(os.path.join(ROOT, v, "config.json"))]
+        ner = ",".join(f"{k}=./{v}" for k, v in models)
+        if step == "final":  # 최종 확인: 새로 뽑은 국립국어원 세트 (한 번만)
+            base_dir, sets = D + r"\public_eval_final", [("nikl_sns", "국립국어원 SNS (새 세트)"), ("nikl_blog", "국립국어원 블로그 (새 세트)")]
+            log = "eval_unified_final"
+            if os.path.exists(os.path.join(ROOT, log + ".log")) and os.path.getsize(os.path.join(ROOT, log + ".log")) > 0:
+                raise SystemExit(f"{log}.log 가 이미 있습니다. 한 번만 잽니다.")
+            srcs = [(t, ["--src", os.path.join(base_dir, k), "--gold", os.path.join(base_dir, k, "gold.json"), "--split", "all"]) for k, t in sets]
+        else:
+            log = "eval_unified"
+            srcs = [("우리 카톡 400줄", GOLD_DEV),
+                    ("공개 대화", ["--src", D + r"\ext_kakao", "--gold", D + r"\ext_gold\gold.json", "--split", "all"])]
+            for k, t in (("nikl_sns", "국립국어원 SNS"), ("nikl_blog", "국립국어원 블로그"), ("klue", "KLUE 뉴스·위키"),
+                         ("schift", "문서 벤치마크"), ("townboy", "합성 안내문")):
+                if os.path.exists(os.path.join(pub, k, "gold.json")):
+                    srcs.append((t, ["--src", os.path.join(pub, k), "--gold", os.path.join(pub, k, "gold.json"), "--split", "all"]))
+        open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
+        import json as _j
+        table = {}
+        for title, src in srcs:
+            out_json = os.path.join(ROOT, f"{log}_{len(table)}.json")
+            rc = run(["tools/eval_gold.py"] + src + ["--ner", ner, "--trim", "A", "--join-space", "--out", out_json], log, show=False)
+            if rc == 0 and os.path.exists(out_json):
+                table[title] = _j.load(open(out_json, encoding="utf-8"))["results"]
+                os.remove(out_json)
+            else:
+                print(f"{title}: 실패 (종료 코드 {rc}), {log}.log 를 확인")
+        for suffix in ("NER + 필터", "NER 단독"):
+            print(f"\n[통합 평가: {suffix}] 설정 = 끝말 정리 A + 공백 이름 묶기" + (" + 필터" if "필터" in suffix else "") + "   (칸 = 정확 P / R / F1)")
+            print(f"{'':<8}" + "".join(f"{t[:14]:>22}" for t in table) + f"{'평균 R':>9}{'평균 F1':>9}")
+            for lab, _ in models:
+                cells, rs, fs = [], [], []
+                for t in table:
+                    v = next((x for k, x in table[t].items() if k.startswith(f"{lab} (") and k.endswith(suffix)), None)
+                    if v is None:
+                        cells.append(f"{'-':>22}")
+                        continue
+                    cells.append(f"{v['P']:>10.3f}/{v['R']:.3f}/{v['F1']:.3f}")
+                    rs.append(v["R"]), fs.append(v["F1"])
+                print(f"{lab:<8}" + "".join(cells) + (f"{sum(rs) / len(rs):>9.3f}{sum(fs) / len(fs):>9.3f}" if rs else ""))
+        print(f"\n전체 표는 {log}.log 에 있음")
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":

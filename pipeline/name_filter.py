@@ -22,6 +22,8 @@ def is_not_name(span_text):
     t = span_text.strip()
     if not t:
         return True
+    # 이름 안의 공백은 기호로 치지 않는다 ('도널드 트럼프', 'Maria Garcia'). 공백 없는 이름(채팅)은 결과가 달라지지 않는다.
+    t = "".join(t.split())
     if JAMO.search(t):                     # ㅇㅃㄴ, ㅋㅋ, 민수ㅋ
         return True
     if NON_NAME_CHARS.search(t):           # 숫자·기호·이모티콘이 섞임
