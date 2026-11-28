@@ -888,25 +888,6 @@ def main():
                 preds_for_breakdown[f"{prop}→{rev} {th:.2f}" + (f" 유지{kp:.2f}" if kp is not None else "") + f" +{rev}"] = both
         n_fp = sum(1 for r, g in zip(rows, gold) for s0, e0, _, _ in r if (s0, e0) not in set(map(tuple, g)))
         print(f"\n[검토식] {prop} 가 제안한 이름 {sum(map(len, rows))}개 (그중 정답과 정확히 다른 것 {n_fp}개)를 {rev} 가 검토")
-    if a.prop_spec:
-        lists = {}
-        for spec in a.prop_spec.split(","):
-            lab, k_min, r_min = spec.split(":")
-            if lab not in spec_corpus:
-                ap.error(f"--prop-spec: {lab} 는 --ner 에 없는 이름입니다")
-            corpus_, cp_ = spec_corpus[lab]
-            lists[f"{lab}({k_min}+,{float(r_min):.1f}+)"] = auto_name_list(corpus_, cp_, int(k_min), float(r_min))
-        if len(lists) > 1:
-            lists[" ∪ ".join(lists)] = set().union(*lists.values())
-        onto = [x.strip() for x in (a.prop_onto or "NER + 필터").split(",") if x.strip()]
-        bases = [(k, v) for k, v in list(preds_for_breakdown.items()) if any(o in k for o in onto) and "전파" not in k]
-        print(f"\n[조합: 대화 안 전파] 목록 " + ", ".join(f"{k} {len(v)}개" for k, v in lists.items()) + f" -> 적용할 행 {len(bases)}개")
-        for bk, bv in bases:
-            for lk, lv in lists.items():
-                out, added = apply_name_list(lines, bv, lv)
-                name = f"{bk} + 전파 {lk}"
-                res[name] = score(gold, out)
-                preds_for_breakdown[name] = out
     if a.union:
         from collections import Counter
         for combo in a.union.split(","):
@@ -934,6 +915,25 @@ def main():
         n_gold = sum(map(len, gold))
         print(f"\n[합집합의 한계] 모델 {len(filts)}개({', '.join(filts)}) 중 어느 것도 겹치게조차 찾지 못한 이름: {tot}개 / {n_gold}개 "
               f"-> 겹침 기준 재현율 상한 {(n_gold - tot) / max(1, n_gold):.3f}  ({', '.join(f'{k} {v}' for k, v in left.most_common())})")
+    if a.prop_spec:
+        lists = {}
+        for spec in a.prop_spec.split(","):
+            lab, k_min, r_min = spec.split(":")
+            if lab not in spec_corpus:
+                ap.error(f"--prop-spec: {lab} 는 --ner 에 없는 이름입니다")
+            corpus_, cp_ = spec_corpus[lab]
+            lists[f"{lab}({k_min}+,{float(r_min):.1f}+)"] = auto_name_list(corpus_, cp_, int(k_min), float(r_min))
+        if len(lists) > 1:
+            lists[" ∪ ".join(lists)] = set().union(*lists.values())
+        onto = [x.strip() for x in (a.prop_onto or "NER + 필터").split(",") if x.strip()]
+        bases = [(k, v) for k, v in list(preds_for_breakdown.items()) if any(o in k for o in onto) and "전파" not in k]
+        print(f"\n[조합: 대화 안 전파] 목록 " + ", ".join(f"{k} {len(v)}개" for k, v in lists.items()) + f" -> 적용할 행 {len(bases)}개")
+        for bk, bv in bases:
+            for lk, lv in lists.items():
+                out, added = apply_name_list(lines, bv, lv)
+                name = f"{bk} + 전파 {lk}"
+                res[name] = score(gold, out)
+                preds_for_breakdown[name] = out
     if a.lexicon:
         lex = set(json.load(open(a.lexicon, encoding="utf-8"))["names"])
         key, filt, probs = lex_rows
