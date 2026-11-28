@@ -531,6 +531,10 @@ def main():
                          "--prop-onto 로 고른 결과 행마다, 각 목록과 두 목록 합친 것을 적용한 행을 더한다 (조합 실험)")
     ap.add_argument("--prop-onto", default=None,
                     help="--prop-spec 의 목록을 적용할 결과 행: 행 이름에 들어 있는 글자를 쉼표로 (예: 'NER + 필터,→')")
+    ap.add_argument("--drop-spec", default=None,
+                    help="대화 안 걸러내기: 모델:최소 등장 수:최대 비율 을 쉼표로 (예: ps:5:0.1,ps:10:0.2). 대화 전체에서 그만큼 나왔는데 "
+                         "모델이 이름이라고 본 비율이 낮은 말(대부분 일반 단어)을 오탐으로 보고 버린다. --prop-spec 과 같은 모델 예측을 쓴다")
+    ap.add_argument("--drop-onto", default=None, help="--drop-spec 을 적용할 결과 행 이름 글자, 쉼표로 (기본: 'NER + 필터')")
     ap.add_argument("--union", default=None,
                     help="여러 모델이 찾은 이름을 합친다 (재현율 우선): a+b 를 쉼표로 여러 개 (예: ps+n11,ps+v2+vm). 이름은 --ner 와 "
                          "--hub-ner 의 이름. 앞에 적은 모델의 구간을 먼저 두고, 뒤 모델은 겹치지 않는 구간만 더한다")
@@ -643,7 +647,8 @@ def main():
                 lex_rows = (key, filt, ner.token_probs(lines))
             if a.cascade and label in a.cascade.split("+") and not a.sweep:
                 cascade_probs[label] = ner.token_probs(lines)
-            if a.prop_spec and label in [x.split(":")[0] for x in a.prop_spec.split(",")] and not a.sweep:
+            if (a.prop_spec or a.drop_spec) and label in [x.split(":")[0] for x in ((a.prop_spec or "") + "," + (a.drop_spec or "")).split(",") if x] \
+                    and not a.sweep:
                 tr = os.path.join(find_dir(a.src, "오리지널"), ("test" if src_split == "train" else "train") + ".jsonl")
                 corpus_ = lines_all + (read(tr) if os.path.exists(tr) else [])
                 cp_ = [[x for x in (strip(t, s, e) for s, e in sp) if x] for t, sp in zip(corpus_, ner.predict(corpus_))]
@@ -932,6 +937,23 @@ def main():
             for lk, lv in lists.items():
                 out, added = apply_name_list(lines, bv, lv)
                 name = f"{bk} + 전파 {lk}"
+                res[name] = score(gold, out)
+                preds_for_breakdown[name] = out
+    if a.drop_spec:
+        from pipeline.recall import drop_names, rare_name_list
+        onto = [x.strip() for x in (a.drop_onto or "NER + 필터").split(",") if x.strip()]
+        bases = [(k, v) for k, v in list(preds_for_breakdown.items()) if any(o in k for o in onto) and "걸러내기" not in k]
+        print(f"\n[대화 안 걸러내기] 적용할 행 {len(bases)}개")
+        for spec in a.drop_spec.split(","):
+            lab, m_min, r_max = spec.split(":")
+            if lab not in spec_corpus:
+                ap.error(f"--drop-spec: {lab} 는 --ner 에 없는 이름입니다")
+            corpus_, cp_ = spec_corpus[lab]
+            rare = rare_name_list(corpus_, cp_, int(m_min), float(r_max))
+            print(f"  {lab}: {m_min}번 이상 나왔는데 이름 비율 {float(r_max):.2f} 미만인 말 {len(rare)}개")
+            for bk, bv in bases:
+                out, dropped = drop_names(lines, bv, rare)
+                name = f"{bk} + 걸러내기 {lab}({m_min}+,<{float(r_max):.2f})"
                 res[name] = score(gold, out)
                 preds_for_breakdown[name] = out
     if a.lexicon:

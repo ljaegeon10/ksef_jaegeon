@@ -394,6 +394,33 @@ def main():
             need("ner_v2_chat/config.json")
             cmd += ["--extra-ner", "./ner_v2_chat"]
         run(cmd, "finaldata" + ("_max" if step == "max" else ""))
+    elif job == "unseenprec":  # 처음 보는 대화의 정밀도 올리기 (재현율 0.90 유지): 검토식 + 대화 안 걸러내기
+        for folder in ("ner_v13_ps", "ner_v11_nikl"):
+            need(folder + "/config.json")
+        if step == "eval":  # 우리 카톡 400줄에서 고르기
+            eval_dev([("ps", "ner_v13_ps"), ("n11", "ner_v11_nikl")], "eval_unseenprec_dev",
+                     ["--trim", "A", "--cascade", "ps+n11", "--cascade-thresh", "0.02,0.1", "--cascade-keep", "0.99",
+                      "--drop-spec", "ps:5:0.1,ps:5:0.2,ps:10:0.1,ps:10:0.2,ps:20:0.2", "--drop-onto", "ps (sentence) NER + 필터,→",
+                      "--fp-breakdown", "--bootstrap", "2000", "--bootstrap-ref", "ps (sentence) NER + 필터"])
+        elif step == "ext":  # 공개 대화에서 한 번만: 400줄에서 고른 설정 하나
+            if len(sys.argv) < 5:
+                raise SystemExit("사용법: steps.py unseenprec ext <검토 기준 또는 none> <걸러내기 ps:횟수:비율 또는 none>")
+            th, dspec = sys.argv[3], sys.argv[4]
+            log = "eval_unseenprec_ext"
+            path = os.path.join(ROOT, log + ".log")
+            if os.path.exists(path) and os.path.getsize(path) > 0:
+                raise SystemExit(f"{log}.log 가 이미 있습니다. 한 번만 잽니다.")
+            open(path, "w", encoding="utf-8").close()
+            args = ["--src", D + r"\ext_kakao", "--gold", D + r"\ext_gold\gold.json", "--split", "all",
+                    "--ner", "ps=./ner_v13_ps,n11=./ner_v11_nikl", "--trim", "A", "--fp-breakdown",
+                    "--bootstrap", "2000", "--bootstrap-ref", "ps (sentence) NER + 필터"]
+            if th != "none":
+                args += ["--cascade", "ps+n11", "--cascade-thresh", th, "--cascade-keep", "0.99"]
+            if dspec != "none":
+                args += ["--drop-spec", dspec, "--drop-onto", "ps (sentence) NER + 필터,→"]
+            run(["tools/eval_gold.py"] + args, log)
+        else:
+            raise SystemExit("사용법: steps.py unseenprec eval | ext <검토 기준> <걸러내기>")
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":
