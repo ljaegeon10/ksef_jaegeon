@@ -585,6 +585,12 @@ def main():
             open(os.path.join(ROOT, lg + ".log"), "w", encoding="utf-8").close()
             run(["tools/combo_search.py", "--models", models, "--sets", ",".join(sets), "--top", "30",
                  "--out", os.path.join(ROOT, lg + ".json")] + (["--goal", "0.9,0.7"] if step == "goal" else []), lg)
+    elif job == "query":  # 저장된 조합 찾기 결과에서 조건(글마다 R>=0.9, P>=0.7)으로 다시 고르기 (새로 재지 않음)
+        js = os.path.join(ROOT, "eval_search_goal.json")
+        need("eval_search_goal.json")
+        open(os.path.join(ROOT, "eval_query.log"), "w", encoding="utf-8").close()
+        for grp in ("카톡400,공개대화", "카톡400,공개대화,KLUE,문서,안내문"):
+            run(["tools/combo_query.py", "--json", js, "--sets", grp, "--min-r", "0.9", "--min-p", "0.7"], "eval_query")
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":
