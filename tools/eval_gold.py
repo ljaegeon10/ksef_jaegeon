@@ -412,7 +412,10 @@ def main():
             variants.append((f" [자동 애매 <{t} · {k}개]", nv))
 
     res, raws, keep_taggers, extra_raws, preds_for_breakdown, confs = {}, {}, {}, {}, {}, {}
-    avg_pair = a.avg.split("+") if a.avg else []
+    avg_pairs = [q.strip().split("+") for q in a.avg.split(",")] if a.avg else []  # 여러 쌍 가능: v2+m4,v2+n
+    if any(len(q) != 2 for q in avg_pairs):
+        ap.error("--avg 는 x+y 꼴, 여러 쌍은 쉼표로 (예: v2+m4,v2+n)")
+    avg_pair = avg_pairs[0] if avg_pairs else []
     for item in a.ner.split(","):
         label, path = item.split("=", 1) if "=" in item else (os.path.basename(item.rstrip("/\\")), item)
         ner = HFTagger({"person_labels": ["PS", "PER"], "ps_bias": a.ps_bias, "max_len": 256}, device)
@@ -433,7 +436,7 @@ def main():
                 det = Detector(Fixed(raw), names=names, strict=True)
                 pipe = [[(s, e) for s, e, lab in sp if lab == "PER"] for sp in det.detect_many(lines)]
                 res[f"{key} NER + 사전(엄격)"] = score(gold, pipe)
-        if label in avg_pair:
+        if any(label in q for q in avg_pairs):
             ner.ps_bias = 0.0
             keep_taggers[label] = ner
         del ner
@@ -443,26 +446,28 @@ def main():
     analysis, verify_grid = None, {}
     if a.avg:
         from pipeline.ner import AvgTagger
-        x, y = avg_pair
-        if x not in keep_taggers or y not in keep_taggers:
-            ap.error("--avg 의 두 이름은 --ner 에 있어야 합니다")
-        avg = AvgTagger([keep_taggers[x], keep_taggers[y]])
-        for t in avg_th:
-            avg.thresh = t
-            raw = [[z for z in (strip(tx, s, e) for s, e in sp) if z] for tx, sp in zip(lines, avg.predict(lines))]
-            key = f"{x}·{y} 확률 평균 (기준 {t:.2f})"
-            extra_raws[key] = raw
-            confs[key] = {(k, s, e): span_conf(offs, pr, s, e)
-                          for k, (sp, (offs, pr)) in enumerate(zip(raw, avg.probs(lines))) for s, e in sp}
-            preds_for_breakdown[f"{key} NER 단독"] = raw
-            res[f"{key} NER 단독"] = score(gold, raw)
-            if names:
-                for strict, title in ((False, "사전"), (True, "사전(엄격)")):
-                    det = Detector(Fixed(raw), names=names, strict=strict)
-                    pipe = [[(s, e) for s, e, lab in sp if lab == "PER"] for sp in det.detect_many(lines)]
-                    res[f"{key} + {title}"] = score(gold, pipe)
-                    if not strict and len(avg_th) == 1:
-                        analysis = (f"{key} + 사전", pipe, names)
+        avgs = []
+        for x, y in avg_pairs:
+            if x not in keep_taggers or y not in keep_taggers:
+                ap.error("--avg 의 두 이름은 --ner 에 있어야 합니다")
+            avg = AvgTagger([keep_taggers[x], keep_taggers[y]])
+            avgs.append(avg)
+            for t in avg_th:
+                avg.thresh = t
+                raw = [[z for z in (strip(tx, s, e) for s, e in sp) if z] for tx, sp in zip(lines, avg.predict(lines))]
+                key = f"{x}·{y} 확률 평균 (기준 {t:.2f})"
+                extra_raws[key] = raw
+                confs[key] = {(k, s, e): span_conf(offs, pr, s, e)
+                              for k, (sp, (offs, pr)) in enumerate(zip(raw, avg.probs(lines))) for s, e in sp}
+                preds_for_breakdown[f"{key} NER 단독"] = raw
+                res[f"{key} NER 단독"] = score(gold, raw)
+                if names:
+                    for strict, title in ((False, "사전"), (True, "사전(엄격)")):
+                        det = Detector(Fixed(raw), names=names, strict=strict)
+                        pipe = [[(s, e) for s, e, lab in sp if lab == "PER"] for sp in det.detect_many(lines)]
+                        res[f"{key} + {title}"] = score(gold, pipe)
+                        if not strict and len(avg_th) == 1:
+                            analysis = (f"{key} + 사전", pipe, names)
     if a.pair and names and not a.sweep:
         for n_pr, pr in enumerate(a.pair.split(",")):
             x, y = pr.split("+")
@@ -511,7 +516,7 @@ def main():
             cands[f"{x}+{y} 합집합"] = [sorted(set(u) | {sp for sp in v if not any(sp[0] < e and s < sp[1] for s, e in u)})
                                        for u, v in zip(raws_f[x], raws_f[y])]
         keep_taggers.clear()
-        if a.avg:
+        for avg in (avgs if a.avg else []):
             avg.taggers = []  # 확률은 이미 계산해 두었다: NER 모델을 내려 LLM 에 GPU 메모리를 준다
         if device.startswith("cuda"):
             torch.cuda.empty_cache()
