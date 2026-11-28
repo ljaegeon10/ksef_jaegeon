@@ -16,7 +16,9 @@
   1) 평균 F1 이 가장 높은 조합보다 0.02 넘게 낮으면 제외
   2) 어느 한 글에서 그 글의 최고 F1 보다 0.10 넘게 낮으면 제외
   3) 남은 것 중 평균 재현율이 가장 높은 것 (같으면 평균 F1 이 높은 것)
---only '조합 이름' 을 주면 그 조합 하나만 잰다 (최종 확인용 세트에서 한 번만 잴 때).
+--only '조합 이름' 을 주면 그 조합만 잰다 (세미콜론으로 여러 개, 최종 확인용 세트에서 한 번만 잴 때).
+--goal 0.9,0.7 : 재현율 목표 모드. 낮은 기준값(0.05~0.2)과 낮은 기준값 합집합도 만들고,
+  평균 재현율이 0.9 이상인 조합 중 평균 정밀도가 가장 높은 것을 고른다 (그 정밀도가 0.7 이상이면 목표 달성).
 """
 import argparse
 import itertools
@@ -33,6 +35,7 @@ from pipeline.name_filter import is_not_name  # noqa: E402
 from pipeline.recall import trim_suffix  # noqa: E402
 
 THRESH = (0.3, 0.4, 0.5, 0.6, 0.7)
+LOW = (0.05, 0.1, 0.2)  # --goal 일 때 더하는 낮은 기준값 (재현율 쪽)
 REVIEW = (0.02, 0.1, 0.3, 0.5)
 
 
@@ -79,6 +82,7 @@ def main():
     ap.add_argument("--sets", required=True, help="이름=src|gold.json|split 을 쉼표로")
     ap.add_argument("--no-filter", action="store_true")
     ap.add_argument("--only", default=None, help="이 조합들만 잰다 (조합 이름 그대로, 여러 개는 세미콜론으로)")
+    ap.add_argument("--goal", default=None, help="재현율,정밀도 목표 (예: 0.9,0.7)")
     ap.add_argument("--top", type=int, default=25)
     ap.add_argument("--out", default=None)
     ap.add_argument("--device", default=None)
@@ -111,17 +115,23 @@ def main():
             torch.cuda.empty_cache()
         print(f"확률 계산: {lab}", flush=True)
 
+    goal = tuple(float(x) for x in a.goal.split(",")) if a.goal else None
+    ths = (LOW + THRESH) if goal else THRESH
+
     # 조합 정의: 이름 -> 함수(글 이름, 줄들) -> 예측
     combos = {}
     for lab in labs:
-        for th in THRESH:
+        for th in ths:
             combos[f"단독 {lab} @{th}"] = (lambda lab=lab, th=th: lambda s, L: decode(L, probs[(s, lab)], th, post))()
     for k in range(2, len(labs) + 1):
         for sub in itertools.combinations(labs, k):
-            for th in THRESH:
+            for th in ths:
                 combos[f"평균 {'+'.join(sub)} @{th}"] = (lambda sub=sub, th=th:
                                                        lambda s, L: decode(L, avg_probs([probs[(s, m)] for m in sub]), th, post))()
             combos[f"합집합 {'+'.join(sub)}"] = (lambda sub=sub: lambda s, L: union_of(s, L, sub))()
+            if goal:
+                for th in (0.2, 0.3):
+                    combos[f"합집합 {'+'.join(sub)} @{th}"] = (lambda sub=sub, th=th: lambda s, L: union_of(s, L, sub, th))()
             for need in range(2, k + 1):
                 if need < k or k == 2:
                     combos[f"투표 {need}/{k} {'+'.join(sub)}"] = (lambda sub=sub, need=need: lambda s, L: vote_of(s, L, sub, need))()
@@ -133,14 +143,14 @@ def main():
 
     base_cache = {}
 
-    def base(s, L, lab):
-        if (s, lab) not in base_cache:
-            base_cache[(s, lab)] = decode(L, probs[(s, lab)], 0.5, post)
-        return base_cache[(s, lab)]
+    def base(s, L, lab, th=0.5):
+        if (s, lab, th) not in base_cache:
+            base_cache[(s, lab, th)] = decode(L, probs[(s, lab)], th, post)
+        return base_cache[(s, lab, th)]
 
-    def union_of(s, L, sub):
+    def union_of(s, L, sub, th=0.5):
         out = []
-        for rows in zip(*[base(s, L, m) for m in sub]):
+        for rows in zip(*[base(s, L, m, th) for m in sub]):
             sp = list(rows[0])
             for other in rows[1:]:
                 sp += [(x, y) for x, y in other if not any(x < e and b < y for b, e in sp)]
@@ -205,6 +215,29 @@ def main():
             print(f"  {fam:<4} F1 최고: {bf} ({avg[bf][0]:.3f} / {avg[bf][1]:.3f})   재현율 최고: {br} ({avg[br][0]:.3f} / {avg[br][1]:.3f})")
         pick = order[0] if order and order[0] in ok else None
         print(f"\n[규칙으로 고른 조합] {pick}  (평균 재현율 {avg[pick][0]:.3f}, 평균 F1 {avg[pick][1]:.3f})" if pick else "\n통과한 조합이 없습니다")
+    if goal and not a.only:
+        gr, gp = goal
+        avp = {nm: sum(r[s]["P"] for s in names) / len(names) for nm, r in res.items()}
+        hit = sorted((nm for nm in res if avg[nm][0] >= gr), key=lambda nm: (avp[nm], avg[nm][1]), reverse=True)
+        print(f"\n[재현율 목표] 평균 재현율 {gr} 이상인 조합 {len(hit)}개, 평균 정밀도 순 (칸 = P / R / F1)")
+        print(f"{'조합':<{w}}  " + "".join(f"{s[:12]:>20}" for s in names) + f"{'평균 P':>9}{'평균 R':>9}{'평균 F1':>9}")
+        for nm in hit[:a.top]:
+            r = res[nm]
+            print(f"{nm:<{w}}  " + "".join(f"{r[s]['P']:>8.3f}/{r[s]['R']:.3f}/{r[s]['F1']:.3f}" for s in names) +
+                  f"{avp[nm]:>9.3f}{avg[nm][0]:>9.3f}{avg[nm][1]:>9.3f}")
+        if hit:
+            g = hit[0]
+            print(f"\n[목표로 고른 조합] {g}  (평균 정밀도 {avp[g]:.3f}, 평균 재현율 {avg[g][0]:.3f}, 평균 F1 {avg[g][1]:.3f})"
+                  f"  -> 정밀도 {gp} {'달성' if avp[g] >= gp else '미달'}")
+        else:
+            best = max(res, key=lambda nm: avg[nm][0])
+            print(f"\n평균 재현율 {gr} 에 닿는 조합이 없습니다. 가장 높은 것: {best} (평균 R {avg[best][0]:.3f}, 평균 P {avp[best]:.3f})")
+        print("\n[글마다] 재현율 목표를 넘는 조합 중 정밀도 최고 / 넘는 게 없으면 재현율 최고")
+        for sn in names:
+            cand = [nm for nm in res if res[nm][sn]["R"] >= gr]
+            b = max(cand, key=lambda nm: res[nm][sn]["P"]) if cand else max(res, key=lambda nm: res[nm][sn]["R"])
+            z = res[b][sn]
+            print(f"  {sn:<8} {'O' if cand else '-'} {b}  P {z['P']:.3f} / R {z['R']:.3f} / F1 {z['F1']:.3f}")
     if a.out:
         json.dump({"sets": names, "results": res, "avg": avg, "ok": sorted(ok)}, open(a.out, "w", encoding="utf-8"), ensure_ascii=False)
         print(f"저장: {a.out}")

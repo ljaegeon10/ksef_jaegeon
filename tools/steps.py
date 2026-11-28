@@ -575,15 +575,16 @@ def main():
             # 고른 조합과 함께 비교용(단독 모델 기본값, F1 최고 검토식)도 같은 세트에서 한 번에 잰다 (결과를 보고 바꾸지 않음)
             compare = ["단독 n11 @0.5", "단독 ps @0.5", "검토 ps→n11 @0.5 통과0.99"]
             only = ";".join([sys.argv[3]] + [c for c in compare if c != sys.argv[3]])
-            run(["tools/combo_search.py", "--models", models, "--sets", ",".join(sets), "--only", only], log)
+            run(["tools/combo_search.py", "--models", models, "--sets", ",".join(sets), "--only", only, "--goal", "0.9,0.7"], log)
         else:
             sets = [f"카톡400={D}\\ksef_clean|{D}\\gold\\gold.json|all", f"공개대화={D}\\ext_kakao|{D}\\ext_gold\\gold.json|all"]
             for k, t in (("nikl_sns", "SNS"), ("nikl_blog", "블로그"), ("klue", "KLUE"), ("schift", "문서"), ("townboy", "안내문")):
                 if os.path.exists(os.path.join(pub, k, "gold.json")):
                     sets.append(f"{t}={os.path.join(pub, k)}|{os.path.join(pub, k, 'gold.json')}|all")
-            open(os.path.join(ROOT, "eval_search.log"), "w", encoding="utf-8").close()
+            lg = "eval_search_goal" if step == "goal" else "eval_search"  # goal: 재현율 0.9 / 정밀도 0.7 목표
+            open(os.path.join(ROOT, lg + ".log"), "w", encoding="utf-8").close()
             run(["tools/combo_search.py", "--models", models, "--sets", ",".join(sets), "--top", "30",
-                 "--out", os.path.join(ROOT, "eval_search.json")], "eval_search")
+                 "--out", os.path.join(ROOT, lg + ".json")] + (["--goal", "0.9,0.7"] if step == "goal" else []), lg)
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":
