@@ -576,6 +576,17 @@ def main():
             compare = ["단독 n11 @0.5", "단독 ps @0.5", "검토 ps→n11 @0.5 통과0.99"]
             only = ";".join([sys.argv[3]] + [c for c in compare if c != sys.argv[3]])
             run(["tools/combo_search.py", "--models", models, "--sets", ",".join(sets), "--only", only, "--goal", "0.9,0.7"], log)
+        elif step == "gold4":  # 새 카톡 정답(gold4)에서 미리 정한 조합을 한 번만 (gold4 를 보기 전에 정함)
+            pick = "평균 n11+ps+v14 @0.5"  # query 의 [조건 2] (채팅 2종 + 정형 3종 모두 R>=0.9, P>=0.7) 에서 평균 F1 최고
+            log = "eval_search_gold4"
+            g4 = D + r"\gold4\gold.json"
+            need(g4)
+            if os.path.exists(os.path.join(ROOT, log + ".log")) and os.path.getsize(os.path.join(ROOT, log + ".log")) > 0:
+                raise SystemExit(f"{log}.log 가 이미 있습니다. 한 번만 잽니다.")
+            open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
+            compare = ["단독 n11 @0.5", "단독 ps @0.5", "평균 n11+ps+v15 @0.5", "검토 ps→n11 @0.5 통과0.99"]
+            run(["tools/combo_search.py", "--models", models, "--sets", f"새카톡400={D}\\ksef_clean|{g4}|all",
+                 "--only", ";".join([pick] + compare), "--goal", "0.9,0.7"], log)
         else:
             sets = [f"카톡400={D}\\ksef_clean|{D}\\gold\\gold.json|all", f"공개대화={D}\\ext_kakao|{D}\\ext_gold\\gold.json|all"]
             for k, t in (("nikl_sns", "SNS"), ("nikl_blog", "블로그"), ("klue", "KLUE"), ("schift", "문서"), ("townboy", "안내문")):
