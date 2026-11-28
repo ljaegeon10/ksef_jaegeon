@@ -211,8 +211,14 @@ def main():
             eval_dev([("ps", "ner_v13_ps")], "eval_recall_lexicon",
                      ["--trim", "A", "--lexicon", lex, "--lexicon-model", "ps", "--lexicon-thresh", "0.01,0.02,0.05,0.1,0.2",
                       "--breakdown", "--bootstrap", "2000", "--bootstrap-ref", "ps (sentence) NER + 필터"])
+        elif step == "propagate":  # 대화 안 전파: 모델이 대화 전체에서 자주·일관되게 잡은 이름을 놓친 자리에도 적용
+            for lab, folder in (("ps", "ner_v13_ps"), ("n11", "ner_v11_nikl")):
+                need(folder + "/config.json")
+                eval_dev([(lab, folder)], "eval_recall_propagate_" + lab,
+                         ["--trim", "A", "--propagate", lab, "--prop-count", "2,3,5", "--prop-ratio", "0.3,0.5,0.7", "--breakdown",
+                          "--bootstrap", "2000", "--bootstrap-ref", f"{lab} (sentence) NER + 필터"])
         else:
-            raise SystemExit("사용법: steps.py recall sweep|union|lexicon")
+            raise SystemExit("사용법: steps.py recall sweep|union|lexicon|propagate")
     elif job == "general":  # 정돈된 글(뉴스·판결문·행정 문서·안내문)에서의 성능: 공개 자료 3종, 사전 없음
         pub = D + r"\public_eval"
         hub = ("e5=Prakani-Harness/korean-pii-e5-base,vm=vmaca123/korean-pii-ner-v3,"

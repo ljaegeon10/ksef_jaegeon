@@ -504,6 +504,13 @@ def main():
                     help="범위가 어긋난 예측을 어긋난 꼴별로 세고, 이름 끝의 '이'·조사를 떼는 정리 규칙(A/B/C)을 적용한 점수도 잰다")
     ap.add_argument("--trim", default=None, choices=sorted(TRIM_SETS),
                     help="모든 NER 결과(사전·평균·검증 앞 단계 포함)에 끝말 정리 규칙을 먼저 적용한다 (--boundary 로 고른 규칙)")
+    ap.add_argument("--propagate", default=None,
+                    help="대화 안 전파: 이 --ner 모델로 대화 전체(오리지널의 train+test 줄)를 먼저 훑어, 자주 그리고 일관되게 이름으로 "
+                         "잡힌 문자열을 모아 '자동 이름 목록'을 만든 뒤, 그 문자열이 나온 다른 자리(모델이 놓친 곳)도 이름으로 본다. "
+                         "사람의 검수나 정답 없이 대화 자체만 쓴다")
+    ap.add_argument("--prop-count", default="2,3,5", help="자동 목록에 넣을 최소 탐지 횟수, 쉼표로 여러 개는 dev/all 에서만")
+    ap.add_argument("--prop-ratio", default="0.3,0.5,0.7",
+                    help="자동 목록에 넣을 최소 비율 (그 문자열이 나온 횟수 중 모델이 이름으로 잡은 비율: 일반 단어 겸용을 거른다)")
     ap.add_argument("--union", default=None,
                     help="여러 모델이 찾은 이름을 합친다 (재현율 우선): a+b 를 쉼표로 여러 개 (예: ps+n11,ps+v2+vm). 이름은 --ner 와 "
                          "--hub-ner 의 이름. 앞에 적은 모델의 구간을 먼저 두고, 뒤 모델은 겹치지 않는 구간만 더한다")
@@ -607,6 +614,14 @@ def main():
             key = f"{label} ({ner.mode}" + (f", bias {b:+.1f})" if a.sweep or b else ")")
             if a.lexicon and label == a.lexicon_model and not a.sweep:
                 lex_rows = (key, filt, ner.token_probs(lines))
+            if a.propagate and label == a.propagate and not a.sweep:
+                tr = os.path.join(find_dir(a.src, "오리지널"), "train.jsonl")
+                corpus = lines_all + (read(tr) if os.path.exists(tr) else [])
+                cp = [[x for x in (strip(t, s, e) for s, e in sp) if x] for t, sp in zip(corpus, ner.predict(corpus))]
+                if a.trim:
+                    cp = [trim_suffix(t, sp, a.trim) for t, sp in zip(corpus, cp)]
+                cp = [[(s, e) for s, e in sp if not is_not_name(t[s:e])] for t, sp in zip(corpus, cp)]
+                prop_rows = (key, filt, corpus, cp)
             res[f"{key} NER 단독"] = score(gold, raw)
             res[f"{key} NER + 필터"] = score(gold, filt)
             preds_for_breakdown[f"{key} NER + 필터"] = filt
@@ -778,6 +793,41 @@ def main():
                   f"\n  같은 설정으로 다시 잴 때: {o}")
         verify_grid = {n: v for n, (v, _) in grid.items()}
 
+    if a.propagate:
+        from collections import Counter
+        if a.propagate not in raws:
+            ap.error("--propagate 의 이름은 --ner 에 있어야 합니다")
+        key, filt, corpus, cp = prop_rows
+        hg = lambda ch: "가" <= ch <= "힣"
+        c_pred = Counter(t[s:e] for t, sp in zip(corpus, cp) for s, e in sp if 2 <= e - s <= 4)
+        c_all = Counter()
+        for t in corpus:  # 후보 문자열이 '말의 처음'(앞이 문장 처음이거나 한글이 아님)에 나온 횟수
+            for n in (2, 3, 4):
+                for i in range(len(t) - n + 1):
+                    w = t[i:i + n]
+                    if w in c_pred and (i == 0 or not hg(t[i - 1])):
+                        c_all[w] += 1
+        pc = [int(x) for x in a.prop_count.split(",")]
+        pr_ = [float(x) for x in a.prop_ratio.split(",")]
+        if len(pc) * len(pr_) > 1 and a.split == "test":
+            ap.error("--prop-count / --prop-ratio 여러 개 비교는 dev(또는 all)에서만 쓰세요")
+        print(f"\n[대화 안 전파] 대화 전체 {len(corpus)}줄에서 {a.propagate} 가 이름으로 잡은 서로 다른 문자열 {len(c_pred)}개")
+        for k_min in pc:
+            for r_min in pr_:
+                auto = {w for w, c in c_pred.items() if c >= k_min and c / max(1, c_all[w], c) >= r_min}
+                out, added = [], 0
+                for t, sp in zip(lines, filt):
+                    sp = list(sp)
+                    for n in (4, 3, 2):
+                        for i in range(len(t) - n + 1):
+                            if t[i:i + n] in auto and (i == 0 or not hg(t[i - 1])) and not any(i < e and s < i + n for s, e in sp):
+                                sp.append((i, i + n))
+                                added += 1
+                    out.append(sorted(sp))
+                name = f"{key} NER + 필터 + 대화 안 전파 (횟수 {k_min}+, 비율 {r_min:.1f}+)"
+                res[name] = score(gold, out)
+                preds_for_breakdown[f"{key} + 전파 ({k_min}, {r_min:.1f})"] = out
+                print(f"  횟수 {k_min}+ · 비율 {r_min:.1f}+ : 자동 목록 {len(auto)}개, 이 정답 세트에 더한 자리 {added}곳")
     if a.union:
         from collections import Counter
         for combo in a.union.split(","):
