@@ -213,6 +213,28 @@ def main():
                       "--breakdown", "--bootstrap", "2000", "--bootstrap-ref", "ps (sentence) NER + 필터"])
         else:
             raise SystemExit("사용법: steps.py recall sweep|union|lexicon")
+    elif job == "general":  # 정돈된 글(뉴스·판결문·행정 문서·안내문)에서의 성능: 공개 자료 3종, 사전 없음
+        pub = D + r"\public_eval"
+        hub = ("e5=Prakani-Harness/korean-pii-e5-base,vm=vmaca123/korean-pii-ner-v3,"
+               "sk=seungkukim/korean-pii-masking,leo=Leo97/KoELECTRA-small-v3-modu-ner")
+        if step == "make":
+            run(["tools/make_public_eval.py", "--out", pub], "general_make")
+        elif step == "eval":
+            need("ner_v11_nikl/config.json")
+            models = [("n11", "ner_v11_nikl")] + ([("ps", "ner_v13_ps")] if os.path.exists(os.path.join(ROOT, "ner_v13_ps", "config.json")) else [])
+            ner = ",".join(f"{k}=./{v}" for k, v in models)
+            log = "eval_general"
+            open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
+            for name, title in (("klue", "KLUE 검증 (뉴스·위키 5,000문장)"), ("schift", "문서 벤치마크 (판결문·기사·행정·의료·녹취 473건)"),
+                                ("townboy", "합성 문서 (안내문·설문·업무 메시지 995건)")):
+                need(os.path.join(pub, name, "gold.json"))
+                print(f"\n===== {title} =====", flush=True)
+                with open(os.path.join(ROOT, log + ".log"), "a", encoding="utf-8") as f:
+                    f.write(f"\n===== {title} =====\n")
+                run(["tools/eval_gold.py", "--src", os.path.join(pub, name), "--gold", os.path.join(pub, name, "gold.json"), "--split", "all",
+                     "--ner", ner, "--hub-ner", hub, "--trim", "A", "--bootstrap", "1000", "--bootstrap-ref", "n11 (sentence) NER + 필터"], log)
+        else:
+            raise SystemExit("사용법: steps.py general make|eval")
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":
