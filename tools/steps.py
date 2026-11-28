@@ -572,7 +572,10 @@ def main():
                 raise SystemExit(f"{log}.log 가 이미 있습니다. 한 번만 잽니다.")
             sets = [f"{t}={os.path.join(fin, k)}|{os.path.join(fin, k, 'gold.json')}|all" for k, t in (("nikl_sns", "SNS새세트"), ("nikl_blog", "블로그새세트"))]
             open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
-            run(["tools/combo_search.py", "--models", models, "--sets", ",".join(sets), "--only", sys.argv[3]], log)
+            # 고른 조합과 함께 비교용(단독 모델 기본값, F1 최고 검토식)도 같은 세트에서 한 번에 잰다 (결과를 보고 바꾸지 않음)
+            compare = ["단독 n11 @0.5", "단독 ps @0.5", "검토 ps→n11 @0.5 통과0.99"]
+            only = ";".join([sys.argv[3]] + [c for c in compare if c != sys.argv[3]])
+            run(["tools/combo_search.py", "--models", models, "--sets", ",".join(sets), "--only", only], log)
         else:
             sets = [f"카톡400={D}\\ksef_clean|{D}\\gold\\gold.json|all", f"공개대화={D}\\ext_kakao|{D}\\ext_gold\\gold.json|all"]
             for k, t in (("nikl_sns", "SNS"), ("nikl_blog", "블로그"), ("klue", "KLUE"), ("schift", "문서"), ("townboy", "안내문")):

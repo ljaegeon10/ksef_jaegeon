@@ -78,7 +78,7 @@ def main():
     ap.add_argument("--models", required=True, help="이름=폴더 를 쉼표로 (모두 같은 기반 모델의 문장 단위 모델)")
     ap.add_argument("--sets", required=True, help="이름=src|gold.json|split 을 쉼표로")
     ap.add_argument("--no-filter", action="store_true")
-    ap.add_argument("--only", default=None, help="이 조합 하나만 잰다 (조합 이름 그대로)")
+    ap.add_argument("--only", default=None, help="이 조합들만 잰다 (조합 이름 그대로, 여러 개는 세미콜론으로)")
     ap.add_argument("--top", type=int, default=25)
     ap.add_argument("--out", default=None)
     ap.add_argument("--device", default=None)
@@ -167,10 +167,12 @@ def main():
             out.append([(x, y) for x, y in sp if span_conf(ro, rp, x, y) >= th or (keep and span_conf(po, pp, x, y) >= keep)])
         return out
 
-    if a.only:
-        if a.only not in combos:
-            raise SystemExit(f"없는 조합 이름입니다: {a.only}")
-        combos = {a.only: combos[a.only]}
+    if a.only:  # 세미콜론으로 여러 개 (고른 조합 + 비교용)
+        want = [x.strip() for x in a.only.split(";") if x.strip()]
+        miss = [x for x in want if x not in combos]
+        if miss:
+            raise SystemExit(f"없는 조합 이름입니다: {miss}")
+        combos = {x: combos[x] for x in want}
     print(f"조합 {len(combos)}개 × 글 {len(sets)}종", flush=True)
     res = {}
     for nm, fn in combos.items():
