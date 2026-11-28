@@ -76,10 +76,30 @@ def main():
     ap.add_argument("--min-len", type=int, default=5)
     ap.add_argument("--max-len", type=int, default=200)
     ap.add_argument("--seed", type=int, default=7)
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--out", default=None)
+    ap.add_argument("--kinds-out", default=None,
+                    help="--jsonl 의 줄마다 출처(sns/blog/news/other)를 한 줄씩 적은 파일을 만든다 (ner_sample.py --kinds 용)")
+    ap.add_argument("--kinds-only", action="store_true", help="--kinds-out 만 만들고 평가 세트는 만들지 않는다 (기존 평가 세트를 건드리지 않음)")
     a = ap.parse_args()
+    if not a.kinds_only and not a.out:
+        ap.error("--out 이 필요합니다 (--kinds-only 가 아니면)")
 
     raw = [l for l in open(a.jsonl, encoding="utf-8") if l.strip()]
+    if a.kinds_only:
+        if not a.kinds_out:
+            ap.error("--kinds-only 에는 --kinds-out 이 필요합니다")
+        stats = {"ne_unaligned": 0, "ne_overlap": 0, "sent_dropped_ps_unaligned": 0,
+                 "align_exact": 0, "align_end_inclusive": 0, "align_nearby": 0}
+        kinds, bad = [], 0
+        for k, (toks, tags, meta) in enumerate(ner_import.read_nikl(a.src, stats, with_meta=True, quiet=True)):
+            if k < len(raw) and k % 5000 == 0 and "".join(json.loads(raw[k])["tokens"]) != "".join(toks):
+                bad += 1
+            kinds.append(kind_of(host_of(meta.get("url"))))
+        if len(kinds) != len(raw) or bad:
+            raise SystemExit(f"말뭉치({len(kinds)}문장)와 --jsonl({len(raw)}줄)의 순서가 맞지 않습니다")
+        open(a.kinds_out, "w", encoding="utf-8").write("\n".join(kinds) + "\n")
+        print(f"출처 파일 {len(kinds)}줄 -> {a.kinds_out}  " + ", ".join(f"{k} {v}" for k, v in Counter(kinds).most_common()))
+        return
     used = set()
     pick = random.Random(a.train_seed).sample(raw, a.train_max) if len(raw) > a.train_max else raw
     used |= {"".join(json.loads(l)["tokens"]) for l in pick}
