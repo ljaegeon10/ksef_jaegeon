@@ -463,6 +463,36 @@ def print_fp_breakdown(lines, gold, preds):
                 f"{(hit[l][c] / tot[l][c] if tot[l][c] else float('nan')):>15.3f} ({tot[l][c]:>4})" for l in labels))
 
 
+def auto_name_list(corpus, cp, k_min, r_min):
+    """대화 전체에서 모델이 k_min 번 이상, 그리고 그 말이 나온 횟수 중 r_min 이상의 비율로 이름이라고 본 2~4글자 문자열."""
+    from collections import Counter
+    hg = lambda ch: "가" <= ch <= "힣"
+    c_pred = Counter(t[s:e] for t, sp in zip(corpus, cp) for s, e in sp if 2 <= e - s <= 4)
+    c_all = Counter()
+    for t in corpus:
+        for n in (2, 3, 4):
+            for i in range(len(t) - n + 1):
+                w = t[i:i + n]
+                if w in c_pred and (i == 0 or not hg(t[i - 1])):
+                    c_all[w] += 1
+    return {w for w, c in c_pred.items() if c >= k_min and c / max(1, c_all[w], c) >= r_min}
+
+
+def apply_name_list(lines, preds, names):
+    """목록의 말이 '말의 처음'에 나오고 아직 이름으로 잡히지 않은 자리를 이름으로 더한다 -> (결과, 더한 수)."""
+    hg = lambda ch: "가" <= ch <= "힣"
+    out, added = [], 0
+    for t, sp in zip(lines, preds):
+        sp = list(sp)
+        for n in (4, 3, 2):
+            for i in range(len(t) - n + 1):
+                if t[i:i + n] in names and (i == 0 or not hg(t[i - 1])) and not any(i < e and s < i + n for s, e in sp):
+                    sp.append((i, i + n))
+                    added += 1
+        out.append(sorted(sp))
+    return out, added
+
+
 class Fixed:
     """이미 계산한 NER 결과를 Detector 에 넘기기 위한 껍데기."""
     def __init__(self, spans):
@@ -546,6 +576,11 @@ def main():
     ap.add_argument("--join-space", action="store_true",
                     help="우리 NER 결과에서 공백을 사이에 둔 이름 조각(B·I 표지)을 한 이름으로 묶는다 ('도널드 트럼프'). "
                          "공개 모델(--hub-ner)은 원래 이렇게 묶으므로, 뉴스처럼 띄어 쓴 외국 이름이 많은 자료에서 공정하게 비교할 때 쓴다")
+    ap.add_argument("--prop-spec", default=None,
+                    help="여러 모델로 대화 안 전파 목록을 만든다: 모델:횟수:비율 을 쉼표로 (예: ps:3:0.5,n11:3:0.3). "
+                         "--prop-onto 로 고른 결과 행마다, 각 목록과 두 목록 합친 것을 적용한 행을 더한다 (조합 실험)")
+    ap.add_argument("--prop-onto", default=None,
+                    help="--prop-spec 의 목록을 적용할 결과 행: 행 이름에 들어 있는 글자를 쉼표로 (예: 'NER + 필터,→')")
     ap.add_argument("--union", default=None,
                     help="여러 모델이 찾은 이름을 합친다 (재현율 우선): a+b 를 쉼표로 여러 개 (예: ps+n11,ps+v2+vm). 이름은 --ner 와 "
                          "--hub-ner 의 이름. 앞에 적은 모델의 구간을 먼저 두고, 뒤 모델은 겹치지 않는 구간만 더한다")
@@ -636,7 +671,7 @@ def main():
             variants.append((f" [자동 애매 <{t} · {k}개]", nv))
 
     res, raws, keep_taggers, extra_raws, preds_for_breakdown, confs = {}, {}, {}, {}, {}, {}
-    filts, cascade_probs = {}, {}
+    filts, cascade_probs, spec_corpus = {}, {}, {}
     avg_pairs = [q.strip().split("+") for q in a.avg.split(",")] if a.avg else []  # 여러 쌍 가능: v2+m4,v2+n
     if any(len(q) != 2 for q in avg_pairs):
         ap.error("--avg 는 x+y 꼴, 여러 쌍은 쉼표로 (예: v2+m4,v2+n)")
@@ -658,6 +693,13 @@ def main():
                 lex_rows = (key, filt, ner.token_probs(lines))
             if a.cascade and label in a.cascade.split("+") and not a.sweep:
                 cascade_probs[label] = ner.token_probs(lines)
+            if a.prop_spec and label in [x.split(":")[0] for x in a.prop_spec.split(",")] and not a.sweep:
+                tr = os.path.join(find_dir(a.src, "오리지널"), ("test" if src_split == "train" else "train") + ".jsonl")
+                corpus_ = lines_all + (read(tr) if os.path.exists(tr) else [])
+                cp_ = [[x for x in (strip(t, s, e) for s, e in sp) if x] for t, sp in zip(corpus_, ner.predict(corpus_))]
+                if a.trim:
+                    cp_ = [trim_suffix(t, sp, a.trim) for t, sp in zip(corpus_, cp_)]
+                spec_corpus[label] = (corpus_, [[(s, e) for s, e in sp if not is_not_name(t[s:e])] for t, sp in zip(corpus_, cp_)])
             if a.propagate and label == a.propagate and not a.sweep:
                 tr = os.path.join(find_dir(a.src, "오리지널"), ("test" if src_split == "train" else "train") + ".jsonl")
                 corpus = lines_all + (read(tr) if os.path.exists(tr) else [])
@@ -896,6 +938,25 @@ def main():
                 preds_for_breakdown[f"{prop}→{rev} {th:.2f}" + (f" 유지{kp:.2f}" if kp is not None else "") + f" +{rev}"] = both
         n_fp = sum(1 for r, g in zip(rows, gold) for s0, e0, _, _ in r if (s0, e0) not in set(map(tuple, g)))
         print(f"\n[검토식] {prop} 가 제안한 이름 {sum(map(len, rows))}개 (그중 정답과 정확히 다른 것 {n_fp}개)를 {rev} 가 검토")
+    if a.prop_spec:
+        lists = {}
+        for spec in a.prop_spec.split(","):
+            lab, k_min, r_min = spec.split(":")
+            if lab not in spec_corpus:
+                ap.error(f"--prop-spec: {lab} 는 --ner 에 없는 이름입니다")
+            corpus_, cp_ = spec_corpus[lab]
+            lists[f"{lab}({k_min}+,{float(r_min):.1f}+)"] = auto_name_list(corpus_, cp_, int(k_min), float(r_min))
+        if len(lists) > 1:
+            lists[" ∪ ".join(lists)] = set().union(*lists.values())
+        onto = [x.strip() for x in (a.prop_onto or "NER + 필터").split(",") if x.strip()]
+        bases = [(k, v) for k, v in list(preds_for_breakdown.items()) if any(o in k for o in onto) and "전파" not in k]
+        print(f"\n[조합: 대화 안 전파] 목록 " + ", ".join(f"{k} {len(v)}개" for k, v in lists.items()) + f" -> 적용할 행 {len(bases)}개")
+        for bk, bv in bases:
+            for lk, lv in lists.items():
+                out, added = apply_name_list(lines, bv, lv)
+                name = f"{bk} + 전파 {lk}"
+                res[name] = score(gold, out)
+                preds_for_breakdown[name] = out
     if a.union:
         from collections import Counter
         for combo in a.union.split(","):
