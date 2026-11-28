@@ -162,8 +162,18 @@ def main():
                 raise SystemExit("ner_v13_ps / ner_v13_given 이 없습니다. train-a, train-b 를 먼저 돌리세요.")
             eval_dev(models, "eval_boost_v13",
                      ["--trim", "A", "--breakdown", "--boundary", "--bootstrap", "2000", "--bootstrap-ref", "n11 (sentence) NER + 필터"])
+        elif step == "avg":  # 정밀도가 높은 n11 과 재현율이 높은 v13 모델의 확률 평균
+            need("ner_v13_ps/config.json")
+            models = [("n11", "ner_v11_nikl"), ("ps", "ner_v13_ps")]
+            pairs = ["n11+ps"]
+            if os.path.exists(os.path.join(ROOT, "ner_v13_given", "config.json")):
+                models.append(("given", "ner_v13_given"))
+                pairs.append("n11+given")
+            eval_dev(models, "eval_boost_avg2",
+                     ["--trim", "A", "--avg", ",".join(pairs), "--avg-thresh", "0.4,0.5,0.6,0.7", "--breakdown",
+                      "--bootstrap", "2000", "--bootstrap-ref", "n11 (sentence) NER + 필터"])
         else:
-            raise SystemExit("사용법: steps.py boost quick|prep|train-a|train-b|eval")
+            raise SystemExit("사용법: steps.py boost quick|prep|train-a|train-b|eval|avg")
     elif job == "public":  # 공개된 한국어 이름·개인정보 탐지 모델과 비교 (우리 카톡 400줄, 끝말 정리 A, 사전 없음)
         hub = ("e5=Prakani-Harness/korean-pii-e5-base,vm=vmaca123/korean-pii-ner-v3,"
                "sk=seungkukim/korean-pii-masking,leo=Leo97/KoELECTRA-small-v3-modu-ner")
