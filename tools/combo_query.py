@@ -24,10 +24,19 @@ def main():
     ap.add_argument("--min-r", type=float, default=0.9)
     ap.add_argument("--min-p", type=float, default=0.7)
     ap.add_argument("--rank", default=None, help="글이름:P|R|F1 - 이 글의 이 점수 순으로 (없으면 고른 글들의 평균 정밀도 순)")
+    ap.add_argument("--models-only", default=None, help="이 모델들로만 만든 조합만 (예: ps,v16)")
     ap.add_argument("--top", type=int, default=15)
     a = ap.parse_args()
     d = json.load(open(a.json, encoding="utf-8"))
     res = d["results"]
+    if a.models_only:
+        allow = set(a.models_only.split(","))
+
+        def used(nm):
+            p = nm.split()
+            return set(re.split("[+→]", p[2] if p[0] == "투표" else p[1]))
+        res = {nm: r for nm, r in res.items() if used(nm) <= allow}
+        print(f"[모델] {a.models_only} 로만 만든 조합 {len(res)}개")
     sets = [s.strip() for s in a.sets.split(",")]
     miss = [s for s in sets if s not in d["sets"]]
     if miss:
