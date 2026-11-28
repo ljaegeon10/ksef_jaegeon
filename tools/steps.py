@@ -679,6 +679,14 @@ def main():
         open(os.path.join(ROOT, "eval_pair.log"), "w", encoding="utf-8").close()
         run(["tools/combo_query.py", "--json", js, "--sets", "공개대화,카톡400", "--min-r", "0", "--min-p", "0",
              "--rank", "공개대화:F1", "--models-only", pair, "--top", "40"], "eval_pair")
+    elif job == "show":  # 저장된 조합 찾기 결과들에서 조합 몇 개의 글마다 점수 보기 (새로 재지 않음). 예: steps.py show "검토 ps→v14 @0.3"
+        if not step:
+            raise SystemExit('사용법: steps.py show "<조합 이름>[;<조합 이름>...]"')
+        open(os.path.join(ROOT, "eval_show.log"), "w", encoding="utf-8").close()
+        for js, title in (("eval_search_goal.json", "7가지 글 (search goal)"), ("eval_search_chat.json", "처음 본 대화 위주 (search chat)")):
+            if os.path.exists(os.path.join(ROOT, js)):
+                print(f"\n===== {title} =====", flush=True)
+                run(["tools/combo_query.py", "--json", os.path.join(ROOT, js), "--sets", "all", "--names", step], "eval_show")
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":
