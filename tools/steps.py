@@ -332,6 +332,29 @@ def main():
                  "--bootstrap", "2000", "--bootstrap-ref", "ps (sentence) NER + 필터"], log)
         else:
             raise SystemExit("사용법: steps.py precision eval | ext <검토 기준> <유지 기준>")
+    elif job == "combo":  # 장점 합치기: ps 제안 → n11 검토 + 대화 안 전파(ps 목록, n11 목록, 둘 다)
+        for folder in ("ner_v13_ps", "ner_v11_nikl"):
+            need(folder + "/config.json")
+        common = ["--ner", "ps=./ner_v13_ps,n11=./ner_v11_nikl", "--trim", "A", "--cascade", "ps+n11",
+                  "--prop-spec", "ps:3:0.5,n11:3:0.3", "--prop-onto", "NER + 필터,→"]
+        if step == "eval":  # 우리 카톡 400줄에서 고르기
+            eval_dev([("ps", "ner_v13_ps"), ("n11", "ner_v11_nikl")], "eval_combo_dev",
+                     ["--trim", "A", "--cascade", "ps+n11", "--cascade-thresh", "0.02,0.1,0.3,0.5", "--cascade-keep", "off,0.99",
+                      "--prop-spec", "ps:3:0.5,n11:3:0.3", "--prop-onto", "NER + 필터,→", "--breakdown",
+                      "--bootstrap", "2000", "--bootstrap-ref", "ps (sentence) NER + 필터 + 전파 ps(3+,0.5+)"])
+        elif step == "gold3":  # 400줄에서 고른 조합 하나를 새 카톡(gold3)에서 한 번만 (gold3 의 두 번째 사용)
+            if len(sys.argv) < 5:
+                raise SystemExit("사용법: steps.py combo gold3 <검토 기준> <유지 기준 또는 off>")
+            log = "eval_combo_gold3"
+            path = os.path.join(ROOT, log + ".log")
+            if os.path.exists(path) and os.path.getsize(path) > 0:
+                raise SystemExit(f"{log}.log 가 이미 있습니다. 한 번만 잽니다.")
+            open(path, "w", encoding="utf-8").close()
+            run(["tools/eval_gold.py", "--src", D + r"\ksef_clean", "--gold", D + r"\gold3\gold.json", "--split", "test"] + common +
+                ["--cascade-thresh", sys.argv[3], "--cascade-keep", sys.argv[4], "--breakdown",
+                 "--bootstrap", "2000", "--bootstrap-ref", "ps (sentence) NER + 필터 + 전파 ps(3+,0.5+)"], log)
+        else:
+            raise SystemExit("사용법: steps.py combo eval | gold3 <검토 기준> <유지 기준>")
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":
