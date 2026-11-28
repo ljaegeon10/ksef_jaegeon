@@ -687,6 +687,18 @@ def main():
             if os.path.exists(os.path.join(ROOT, js)):
                 print(f"\n===== {title} =====", flush=True)
                 run(["tools/combo_query.py", "--json", os.path.join(ROOT, js), "--sets", "all", "--names", step], "eval_show")
+    elif job == "errors":  # 놓친 이름·헛잡음 종류 세기 + 부트스트랩 95% 구간 (조합은 이미 정한 것만, 고르기에 쓰지 않음)
+        models = "n11=./ner_v11_nikl,ps=./ner_v13_ps,v14=./ner_v14_sns"
+        combos = ["검토 ps→v14 @0.3", "평균 n11+ps+v14 @0.5", "단독 n11 @0.5"]
+        if os.path.exists(os.path.join(ROOT, "ner_v16_distill", "config.json")):
+            models += ",v16=./ner_v16_distill"
+            combos.insert(2, "단독 v16 @0.5")
+        sets = [f"공개대화={D}\\ext_kakao|{D}\\ext_gold\\gold.json|all", f"카톡400={D}\\ksef_clean|{D}\\gold\\gold.json|all"]
+        for k, t in (("gold3", "새카톡gold3"), ("gold4", "새카톡gold4")):  # gold4 는 분석만 (이미 한 번 쓴 세트, 결과로 고르지 않음)
+            if os.path.exists(os.path.join(D, k, "gold.json")):
+                sets.append(f"{t}={D}\\ksef_clean|{D}\\{k}\\gold.json|all")
+        open(os.path.join(ROOT, "eval_errors.log"), "w", encoding="utf-8").close()
+        run(["tools/combo_search.py", "--models", models, "--sets", ",".join(sets), "--only", ";".join(combos), "--analyze", "2000"], "eval_errors")
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":
