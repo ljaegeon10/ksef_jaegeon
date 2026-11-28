@@ -672,6 +672,13 @@ def main():
                  "--groups", groups, "--out", os.path.join(ROOT, "eval_speed.json")], "eval_speed")
         else:
             raise SystemExit("사용법: steps.py distill prep|train|eval|speed")
+    elif job == "pair":  # 저장된 search chat 결과에서 두 모델로만 만든 조합 보기 (새로 재지 않음). 예: steps.py pair ps,v16
+        need("eval_search_chat.json")
+        js = os.path.join(ROOT, "eval_search_chat.json")
+        pair = step or "ps,v16"
+        open(os.path.join(ROOT, "eval_pair.log"), "w", encoding="utf-8").close()
+        run(["tools/combo_query.py", "--json", js, "--sets", "공개대화,카톡400", "--min-r", "0", "--min-p", "0",
+             "--rank", "공개대화:F1", "--models-only", pair, "--top", "40"], "eval_pair")
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":
