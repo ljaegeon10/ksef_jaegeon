@@ -5,6 +5,7 @@
   결과   완전히 놓침(겹치는 예측 없음) / 경계 틀림(겹치는 예측은 있으나 시작·끝이 다름)
   길이   1글자 / 2글자 / 3글자 / 4글자 이상 (공백 뺀 글자 수)
   꼴     띄어 쓴 이름 / 한글 아닌 글자 포함(영문·숫자) / 자음·모음만(ㅈㅎ 등) / 흔한 성으로 시작하는 3글자(성+이름)
+         / 한국식 아닌 한글 이름(외국 이름·예명: 성+흔한 이름 음절 2개나 흔한 이름 음절 2개가 아닌 것)
   뒤     뒤에 '아·야'(부르는 말) / 뒤에 '이'+조사(지훈이가, 지훈이랑) / 뒤에 호칭(씨·님·쌤·형·누나·언니·오빠) / 뒤에 바로 다른 조사
   자리   줄 맨 앞 / 줄에 이름만 있음
 헛잡음 쪽은 '결과' 대신: 경계 틀림(정답과 겹침) / 정답과 안 겹침(그 줄에 정답 이름 없음) / 정답과 안 겹침(그 줄에 다른 정답 이름 있음)
@@ -13,7 +14,9 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from pipeline.pii import KOREAN_SURNAMES  # noqa: E402
+from pipeline.pii import KOREAN_SURNAMES, NATURAL_SYLLABLES  # noqa: E402
+
+NS = set(NATURAL_SYLLABLES)
 
 HONOR = ("씨", "님", "쌤", "형", "누나", "언니", "오빠", "선배", "선생")
 JOSA = ("가", "는", "은", "를", "을", "랑", "한테", "에게", "도", "만", "와", "과", "의", "께", "이랑", "하고")
@@ -42,6 +45,9 @@ def kinds(t, s, e):
         out.append("꼴 자음·모음만")
     if n == 3 and core[0] in KOREAN_SURNAMES and all(_hangul(c) for c in core):
         out.append("꼴 성+이름 3글자")
+    if core and all(_hangul(c) for c in core) and not ((n == 3 and core[0] in KOREAN_SURNAMES and all(c in NS for c in core[1:]))
+                                                       or (n == 2 and all(c in NS for c in core))):
+        out.append("꼴 한국식 아닌 한글 이름")  # 외국 이름·예명 등 (make_name_pool.py 의 '외국·예명'·'띄어쓴' 과 같은 기준)
     after = t[e:e + 3]
     if after[:1] in ("아", "야"):
         out.append("뒤 아·야")
@@ -93,7 +99,7 @@ def count(lines, gold, pred):
 
 ORDER = ["전체", "결과 완전히 놓침", "결과 경계 틀림", "결과 정답과 안 겹침 (정답 이름 없는 줄)", "결과 정답과 안 겹침 (다른 정답 이름 있는 줄)",
          "길이 1글자", "길이 2글자", "길이 3글자", "길이 4글자 이상",
-         "꼴 띄어 쓴 이름", "꼴 한글 아닌 글자 포함", "꼴 자음·모음만", "꼴 성+이름 3글자",
+         "꼴 띄어 쓴 이름", "꼴 한글 아닌 글자 포함", "꼴 자음·모음만", "꼴 성+이름 3글자", "꼴 한국식 아닌 한글 이름",
          "뒤 아·야", "뒤 이+조사", "뒤 호칭", "뒤 조사", "자리 줄 맨 앞", "자리 이름만 있는 줄"]
 
 

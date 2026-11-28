@@ -693,6 +693,9 @@ def main():
         if os.path.exists(os.path.join(ROOT, "ner_v16_distill", "config.json")):
             models += ",v16=./ner_v16_distill"
             combos.insert(2, "단독 v16 @0.5")
+        if os.path.exists(os.path.join(ROOT, "ner_v17_names", "config.json")):  # 외국 이름·예명을 더 배운 모델
+            models += ",v17=./ner_v17_names"
+            combos.insert(3, "단독 v17 @0.5")
         log = "eval_errors"
         if step == "ext2":  # 새 공개 대화(ext_gold2, 이미 한 번 잰 세트): 무엇을 놓쳤는지 분석만, 결과로 고르지 않음
             need(D + r"\ext_gold2\gold.json")
@@ -706,6 +709,35 @@ def main():
                     sets.append(f"{t}={D}\\ksef_clean|{D}\\{k}\\gold.json|all")
         open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
         run(["tools/combo_search.py", "--models", models, "--sets", ",".join(sets), "--only", ";".join(combos), "--analyze", "2000"], log)
+    elif job == "v17":  # 외국 이름·예명(아이돌 등)·영문 이름·유명인·조사가 바로 붙은 이름을 더 배운 모델 (v16 의 학습 데이터 + 새 채팅 문장)
+        pub, fin = D + r"\public_eval", D + r"\public_eval_final"
+        pool = D + r"\names\name_pool.json"
+        celeb = EX + r"\celeb_chat.jsonl"
+        if step == "pool":
+            need(EX + r"\nikl2020.jsonl")
+            tests = [os.path.join(d_, k, "오리지널", "test.jsonl") for d_ in (pub, fin)
+                     for k in ("nikl_sns", "nikl_blog", "klue", "schift", "townboy")]
+            run(["tools/make_name_pool.py", "--nikl", EX + r"\nikl2020.jsonl",
+                 "--exclude-texts", ",".join(t for t in tests if os.path.exists(t)), "--out", pool], "prep_v17")
+        elif step == "data":
+            need(pool)
+            run(["tools/celeb_chat_ner.py", "--base", EX + r"\chat_real.jsonl", "--pool", pool, "--n", "30000", "--out", celeb], "prep_v17")
+        elif step == "train":
+            need(celeb)
+            need(EX + r"\distill_v16.jsonl")
+            train("ner_v17_names", [EX + r"\distill_v16.jsonl", celeb], "train_v17")
+        elif step == "eval":  # 조합 찾기와 같은 7가지 글. 미리 정한 비교: 단독 v17 @0.5 vs 단독 v16 @0.5
+            need("ner_v17_names/config.json")
+            models = "n11=./ner_v11_nikl,ps=./ner_v13_ps,v14=./ner_v14_sns,v16=./ner_v16_distill,v17=./ner_v17_names"
+            sets = [f"카톡400={D}\\ksef_clean|{D}\\gold\\gold.json|all", f"공개대화={D}\\ext_kakao|{D}\\ext_gold\\gold.json|all"]
+            for k, t in (("nikl_sns", "SNS"), ("nikl_blog", "블로그"), ("klue", "KLUE"), ("schift", "문서"), ("townboy", "안내문")):
+                if os.path.exists(os.path.join(pub, k, "gold.json")):
+                    sets.append(f"{t}={os.path.join(pub, k)}|{os.path.join(pub, k, 'gold.json')}|all")
+            only = ["단독 v17 @0.5", "단독 v16 @0.5", "검토 ps→v14 @0.3", "평균 n11+ps+v14 @0.5"]
+            open(os.path.join(ROOT, "eval_v17.log"), "w", encoding="utf-8").close()
+            run(["tools/combo_search.py", "--models", models, "--sets", ",".join(sets), "--only", ";".join(only)], "eval_v17")
+        else:
+            raise SystemExit("사용법: steps.py v17 pool|data|train|eval")
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":
