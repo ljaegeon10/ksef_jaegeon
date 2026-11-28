@@ -92,17 +92,23 @@ if a.contrast:
     print(f"대조 합성 문장 {a.contrast}개 추가")
 extra_info = {}
 for path in [x.strip() for x in (a.extra_ner or "").split(",") if x.strip()]:
+    # 줄(문자열)을 먼저 뽑고 뽑힌 줄만 푼다: 66만 문장 말뭉치를 통째로 풀면 메모리를 수 GB 쓴다.
+    # 같은 길이의 목록에서 같은 시드로 뽑으므로, 전부 풀고 뽑던 예전 방식과 같은 문장이 뽑힌다.
+    raw = [line for line in open(path, encoding="utf-8") if line.strip()]
+    n_all = len(raw)
+    if a.extra_max and len(raw) > a.extra_max:
+        import random as _r
+        raw = _r.Random(a.seed).sample(raw, a.extra_max)
     rows = []
-    for line in open(path, encoding="utf-8"):
+    for line in raw:
         r = json.loads(line)
         rows.append({"sentence": "".join(r["tokens"]), "tokens": r["tokens"],
                      "ner_tags": [label2id.get(t, O) for t in r["ner_tags"]]})
-    if a.extra_max and len(rows) > a.extra_max:
-        import random as _r
-        rows = _r.Random(a.seed).sample(rows, a.extra_max)
+    del raw
     ds["train"] = concatenate_datasets([ds["train"], Dataset.from_list(rows, features=feats)]).shuffle(seed=a.seed)
     extra_info[os.path.basename(path)] = len(rows)
-    print(f"외부 개체명 말뭉치 {os.path.basename(path)}: {len(rows)}문장 추가")
+    print(f"외부 개체명 말뭉치 {os.path.basename(path)}: {n_all}문장 중 {len(rows)}문장 추가 "
+          f"(이 중 사람 이름이 든 문장 {sum(label2id['B-PS'] in r['ner_tags'] for r in rows)})")
 ds["chat"] = Dataset.from_list(chat_ner.make(a.chat_eval, label2id, seed=10_000 + a.seed), features=feats)
 kakao_info = None
 KAKAO_DIRS = [x.strip() for x in (a.kakao or "").split(",") if x.strip()]

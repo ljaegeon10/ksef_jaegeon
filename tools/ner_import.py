@@ -114,11 +114,14 @@ def read_nikl(path, stats):
                         span = None
                     elif text[b:e] == form:
                         span = (b, e)
+                        stats["align_exact"] += 1
                     elif text[b:e + 1] == form:  # 끝 위치를 포함하는 방식
                         span = (b, e + 1)
+                        stats["align_end_inclusive"] += 1
                     else:
                         j = text.find(form, max(0, b - 3)) if form else -1
                         span = (j, j + len(form)) if j >= 0 and abs(j - b) <= 3 else None
+                        stats["align_nearby"] += span is not None
                     if span is None:
                         stats["ne_unaligned"] += 1
                         if (ne.get("label", "")[:2].upper() == "PS") and kind:
@@ -154,7 +157,8 @@ def main():
     FILES = a.files
     n = kept = 0
     counts = {}
-    stats = {"ne_unaligned": 0, "ne_overlap": 0, "sent_dropped_ps_unaligned": 0}
+    stats = {"ne_unaligned": 0, "ne_overlap": 0, "sent_dropped_ps_unaligned": 0,
+             "align_exact": 0, "align_end_inclusive": 0, "align_nearby": 0}
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     with open(a.out, "w", encoding="utf-8") as f:
         for path in a.src.split(","):
@@ -175,6 +179,8 @@ def main():
     if a.format == "nikl":
         print(f"위치를 맞추지 못한 개체 {stats['ne_unaligned']}, 겹쳐서 뺀 개체 {stats['ne_overlap']}, "
               f"사람 이름을 맞추지 못해 뺀 문장 {stats['sent_dropped_ps_unaligned']}")
+        print(f"위치 맞춘 방식: 그대로 {stats['align_exact']}, 끝 위치 포함 {stats['align_end_inclusive']}, "
+              f"근처에서 찾음 {stats['align_nearby']}  (대부분이 한 방식이어야 정상)")
 
 
 if __name__ == "__main__":
