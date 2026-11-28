@@ -585,6 +585,9 @@ def main():
                 raise SystemExit(f"{log}.log 가 이미 있습니다. 한 번만 잽니다.")
             open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
             compare = ["단독 n11 @0.5", "단독 ps @0.5", "평균 n11+ps+v15 @0.5", "검토 ps→n11 @0.5 통과0.99"]
+            if os.path.exists(os.path.join(ROOT, "ner_v16_distill", "config.json")):  # 지식 증류 학생 (미리 정한 기준값 0.5)
+                models += ",v16=./ner_v16_distill"
+                compare.append("단독 v16 @0.5")
             run(["tools/combo_search.py", "--models", models, "--sets", f"새카톡400={D}\\ksef_clean|{g4}|all",
                  "--only", ";".join([pick] + compare), "--goal", "0.9,0.7"], log)
         else:
@@ -602,6 +605,43 @@ def main():
         open(os.path.join(ROOT, "eval_query.log"), "w", encoding="utf-8").close()
         for grp in ("카톡400,공개대화", "카톡400,공개대화,KLUE,문서,안내문"):
             run(["tools/combo_query.py", "--json", js, "--sets", grp, "--min-r", "0.9", "--min-p", "0.7"], "eval_query")
+    elif job == "distill":  # 지식 증류: 세 모델 평균(n11+ps+v14 @0.5)의 답을 모델 하나(v16)에게 가르쳐 속도를 1/3 로
+        teach = "n11=./ner_v11_nikl,ps=./ner_v13_ps,v14=./ner_v14_sns"
+        out = EX + r"\distill_v16.jsonl"
+        pub, fin = D + r"\public_eval", D + r"\public_eval_final"
+        if step == "prep":
+            for m in ("ner_v11_nikl", "ner_v13_ps", "ner_v14_sns"):
+                need(m + "/config.json")
+            files = [x for x in (EX + r"\chat_real.jsonl", EX + r"\nikl_mix160.jsonl", EX + r"\nikl_ps50.jsonl") if os.path.exists(x)]
+            seen = [x for x in (EX + r"\nikl_sns160.jsonl", EX + r"\nikl_ps50_given.jsonl") if os.path.exists(x)]
+            tests = [os.path.join(d_, k, "오리지널", "test.jsonl") for d_ in (pub, fin)
+                     for k in ("nikl_sns", "nikl_blog", "klue", "schift", "townboy")]
+            tests = [t for t in tests if os.path.exists(t)]
+            run(["tools/distill_data.py", "--models", teach, "--files", ",".join(files),
+                 "--unused", EX + r"\nikl2020.jsonl", "--n-unused", "50000", "--not-seen", ",".join(seen),
+                 "--seen-sample", EX + r"\nikl2020.jsonl:100000:42",  # n11 이 학습에서 뽑은 10만 문장
+                 "--exclude-texts", ",".join(tests), "--out", out], "prep_v16")
+        elif step == "train":
+            need(out)
+            train("ner_v16_distill", [out], "train_v16")
+        elif step == "eval":  # 조합 찾기와 같은 7가지 글: 학생(v16) 하나 vs 선생님(세 모델 평균). 미리 정한 비교 = 단독 v16 @0.5
+            need("ner_v16_distill/config.json")
+            models = teach + ",v16=./ner_v16_distill"
+            sets = [f"카톡400={D}\\ksef_clean|{D}\\gold\\gold.json|all", f"공개대화={D}\\ext_kakao|{D}\\ext_gold\\gold.json|all"]
+            for k, t in (("nikl_sns", "SNS"), ("nikl_blog", "블로그"), ("klue", "KLUE"), ("schift", "문서"), ("townboy", "안내문")):
+                if os.path.exists(os.path.join(pub, k, "gold.json")):
+                    sets.append(f"{t}={os.path.join(pub, k)}|{os.path.join(pub, k, 'gold.json')}|all")
+            only = ["평균 n11+ps+v14 @0.5", "단독 n11 @0.5"] + [f"단독 v16 @{th}" for th in (0.3, 0.4, 0.5, 0.6, 0.7)]
+            open(os.path.join(ROOT, "eval_v16.log"), "w", encoding="utf-8").close()
+            run(["tools/combo_search.py", "--models", models, "--sets", ",".join(sets), "--only", ";".join(only)], "eval_v16")
+        elif step == "speed":  # 속도: 모델 하나 vs 세 모델 평균 vs 학생 (GPU 2000줄, CPU 200줄)
+            models = teach + (",v16=./ner_v16_distill" if os.path.exists(os.path.join(ROOT, "ner_v16_distill", "config.json")) else "")
+            groups = "n11;n11+ps+v14" + (";v16" if "v16" in models else "")
+            open(os.path.join(ROOT, "eval_speed.log"), "w", encoding="utf-8").close()
+            run(["tools/speed_test.py", "--models", models, "--src", os.path.join(pub, "klue"), "--n", "2000", "--cpu-n", "200",
+                 "--groups", groups, "--out", os.path.join(ROOT, "eval_speed.json")], "eval_speed")
+        else:
+            raise SystemExit("사용법: steps.py distill prep|train|eval|speed")
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":
