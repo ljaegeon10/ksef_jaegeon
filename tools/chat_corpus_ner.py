@@ -130,17 +130,33 @@ def _render(tpl, name, korean_given):
     return pre, post
 
 
-def inject(sent, rng, given, full, informal):
-    """문장에 이름 하나를 넣는다 -> parts. 사람을 가리키는 말이 있으면 바꾸고, 없으면 여러 자리·꼴 중 하나로 넣는다."""
+def random_given(rng2):
+    """실제 이름 목록에 없는 2글자 이름 (이름에 흔한 음절 두 개). 모델이 '아는 이름인가'가 아니라 문맥으로 판단하게 한다."""
+    return rng2.choice(NATURAL_SYLLABLES) + rng2.choice(NATURAL_SYLLABLES)
+
+
+def inject(sent, rng, given, full, informal, legacy=False, rng2=None, random_frac=0.0):
+    """문장에 이름 하나를 넣는다 -> parts. 사람을 가리키는 말이 있으면 바꾸고, 없으면 여러 자리·꼴 중 하나로 넣는다.
+    legacy: 처음 버전(ner_v7_chatreal 의 학습 데이터)과 같은 방식 (문장 앞이나 뒤에 부르는 말만).
+    random_frac: 한국 이름(성 없이)을 이 비율만큼 무작위 음절 이름으로 바꾼다. 따로 된 rng2 를 써서 나머지 문장은 그대로 둔다."""
     r = rng.random()
     name = rng.choice(given) if r < 0.7 else rng.choice(FOREIGN) if r < 0.85 else rng.choice(full)
     korean_given = r < 0.7
+    if korean_given and rng2 is not None and rng2.random() < random_frac:
+        name = random_given(rng2)
     fin = has_final(name[-1])
     m = PERSON_RX.search(sent)
     if m and rng.random() < 0.75:
         j = m.group(2) or ""
         wf, wo = JOSA_MAP.get(j, ("이" + j if j else "", j))
         return [(sent[:m.start()], False), (name, True), ((wf if fin else wo) + sent[m.end():], False)]
+    if legacy:
+        if informal:
+            voc = ("아" if fin else "야") if len(name) <= 3 and name not in full else ""
+            if rng.random() < 0.75:
+                return [(name, True), (voc + rng.choice([" ", ", ", "~ ", "! "]) + sent, False)]
+            return [(sent.rstrip() + " ", False), (name, True), (voc, False)]
+        return [(name, True), (rng.choice([" 씨, ", "님, ", " 씨 ", "님 "]) + sent, False)]
     if informal:
         front = rng.random() < 0.62
         pre, post = _render(_pick(rng, INFORMAL_PRE if front else INFORMAL_POST), name, korean_given)
@@ -163,6 +179,11 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--no-klue-names", action="store_true", help="KLUE 이름 사전 대신 외국 이름 목록만 쓴다 (KLUE 를 받을 수 없을 때)")
+    ap.add_argument("--inject", default="varied", choices=["varied", "legacy"],
+                    help="이름 넣는 방식: varied = 여러 자리·꼴 / legacy = 처음 버전(ner_v7_chatreal 의 데이터)과 같음")
+    ap.add_argument("--random-names", type=float, default=0.0,
+                    help="한국 이름(성 없이)을 이 비율만큼 실제 목록에 없는 무작위 2글자 이름으로 바꾼다 (예: 0.5). "
+                         "다른 문장은 0 일 때와 똑같이 만들어진다")
     ap.add_argument("--device", default=None)
     a = ap.parse_args()
     if not (a.chatbot or a.smile):
@@ -170,6 +191,7 @@ def main():
     rng = random.Random(a.seed)
     given, full = (FOREIGN, FOREIGN) if a.no_klue_names else klue_names()
     print(f"이름 사전: 이름 {len(given)}개, 성+이름 {len(full)}개, 외국 이름 {len(FOREIGN)}개")
+    given_set, full_set = set(given), set(full)
 
     sents = []  # (문장, 반말 여부)
     if a.chatbot:
@@ -206,18 +228,21 @@ def main():
               + ("" if a.ner else "  (--ner 없이 만들었음: 유명인 이름이 든 행이 조금 남을 수 있음)"))
 
     rng.shuffle(sents)
-    n_pos = 0
+    rng2 = random.Random(a.seed + 7)  # 무작위 이름 전용: 나머지 문장 만들기에 영향을 주지 않는다
+    n_pos = n_rand = 0
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     with open(a.out, "w", encoding="utf-8") as f:
         for s, informal in sents:
             if rng.random() < a.pos_ratio:
-                parts = inject(s, rng, given, full, informal)
+                parts = inject(s, rng, given, full, informal, legacy=a.inject == "legacy", rng2=rng2, random_frac=a.random_names)
                 n_pos += 1
+                n_rand += any(is_name and t not in given_set and t not in full_set and t not in FOREIGN for t, is_name in parts)
             else:
                 parts = [(s, False)]
             toks, tags = tagged(parts)
             f.write(json.dumps({"tokens": toks, "ner_tags": tags}, ensure_ascii=False) + "\n")
-    print(f"저장: {a.out}  문장 {len(sents)}개 (이름 넣은 문장 {n_pos}, 이름 없는 문장 {len(sents) - n_pos})")
+    print(f"저장: {a.out}  문장 {len(sents)}개 (이름 넣은 문장 {n_pos} 중 무작위 이름 {n_rand}, 이름 없는 문장 {len(sents) - n_pos})"
+          f"  이름 넣는 방식 {a.inject}")
 
 
 if __name__ == "__main__":
