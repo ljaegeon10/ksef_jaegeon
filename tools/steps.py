@@ -601,7 +601,8 @@ def main():
             if os.path.exists(os.path.join(ROOT, log + ".log")) and os.path.getsize(os.path.join(ROOT, log + ".log")) > 0:
                 raise SystemExit(f"{log}.log 가 이미 있습니다. 한 번만 잽니다.")
             open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
-            compare = ["단독 v16 @0.5", "평균 n11+ps+v14 @0.5", "단독 n11 @0.5", "단독 ps @0.5"]
+            # 비교: 증류 모델, 지금까지의 주 조합, 단독 모델, 재현율 조건 없이 공개 대화 F1 최고였던 검토식 (ext_gold2 를 보기 전에 정함)
+            compare = ["단독 v16 @0.5", "평균 n11+ps+v14 @0.5", "단독 n11 @0.5", "단독 ps @0.5", "검토 ps→n11 @0.02"]
             only = ";".join([sys.argv[3]] + [c for c in compare if c != sys.argv[3]])
             run(["tools/combo_search.py", "--models", models, "--sets", f"새공개대화={D}\\ext_kakao|{g}|all",
                  "--only", only, "--goal", "0.9,0.7"], log)
