@@ -768,16 +768,25 @@ def main():
             raise SystemExit("사용법: steps.py v17 pool|data|train|eval")
     elif job == "prop":  # 최종 후보 v16 에 대화 안 전파를 얹으면 우리 대화방 재현율이 얼마나 오르나 (기준은 예전에 정한 3회·0.5, 고르지 않음)
         need("ner_v16_distill/config.json")
+        pub = D + r"\public_eval"
+        jobs = [("카톡400", D + r"\ksef_clean", os.path.join(D, "gold", "gold.json")),
+                ("새카톡gold3", D + r"\ksef_clean", os.path.join(D, "gold3", "gold.json")),
+                ("새카톡gold4 (이미 한 번 쓴 세트, 분석만)", D + r"\ksef_clean", os.path.join(D, "gold4", "gold.json"))]
         log = "eval_prop_v16"
+        if step == "all":  # 같은 설정(전파 늘 켬)을 모든 글 종류에: 전파의 바탕 = 그 세트의 원문 전체 (공개 대화 1만 줄, 말뭉치 평가 문장 등)
+            log = "eval_prop_v16_all"
+            jobs = [("공개대화", D + r"\ext_kakao", D + r"\ext_gold\gold.json"),
+                    ("새공개대화 (이미 한 번 쓴 세트, 분석만)", D + r"\ext_kakao", D + r"\ext_gold2\gold.json")]
+            for k, t in (("nikl_sns", "SNS"), ("nikl_blog", "블로그"), ("klue", "KLUE"), ("schift", "문서"), ("townboy", "안내문")):
+                jobs.append((t, os.path.join(pub, k), os.path.join(pub, k, "gold.json")))
         open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
-        for k, title in (("gold", "카톡400"), ("gold3", "새카톡gold3"), ("gold4", "새카톡gold4 (이미 한 번 쓴 세트, 분석만)")):
-            g = os.path.join(D, k, "gold.json")
+        for title, src, g in jobs:
             if not os.path.exists(g):
                 continue
             print(f"\n===== {title} =====", flush=True)
             with open(os.path.join(ROOT, log + ".log"), "a", encoding="utf-8") as f:
                 f.write(f"\n===== {title} =====\n")
-            run(["tools/eval_gold.py", "--src", D + r"\ksef_clean", "--gold", g, "--split", "all", "--ner", "v16=./ner_v16_distill",
+            run(["tools/eval_gold.py", "--src", src, "--gold", g, "--split", "all", "--ner", "v16=./ner_v16_distill",
                  "--trim", "A", "--join-space", "--propagate", "v16", "--prop-count", "3", "--prop-ratio", "0.5", "--breakdown",
                  "--bootstrap", "2000", "--bootstrap-ref", "v16 (sentence) NER + 필터"], log)
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
