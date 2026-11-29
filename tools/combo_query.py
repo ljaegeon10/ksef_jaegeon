@@ -26,6 +26,7 @@ def main():
     ap.add_argument("--rank", default=None, help="글이름:P|R|F1 - 이 글의 이 점수 순으로 (없으면 고른 글들의 평균 정밀도 순)")
     ap.add_argument("--names", default=None, help="이 조합들만 보기 (세미콜론으로), 조건 없이 글마다 전부")
     ap.add_argument("--models-only", default=None, help="이 모델들로만 만든 조합만 (예: ps,v16)")
+    ap.add_argument("--pick-out", default=None, help="조건을 만족한 것 중 1등 조합 이름을 이 파일에 쓴다 (다음 단계가 읽음)")
     ap.add_argument("--top", type=int, default=15)
     a = ap.parse_args()
     d = json.load(open(a.json, encoding="utf-8"))
@@ -66,15 +67,21 @@ def main():
     print(f"[조건] {', '.join(sets)} 모두에서 R >= {a.min_r}, P >= {a.min_p}  (전체 {len(res)}개 중 {len(hit)}개, 칸 = P / R / F1)")
     if a.rank:
         rs, rk = a.rank.rsplit(":", 1)
-        if rs not in d["sets"]:
+        if rs != "평균" and rs not in d["sets"]:
             raise SystemExit(f"없는 글 이름: {rs}")
-        print(f"[순서] {rs} 의 {rk} 가 높은 순 (같으면 모델 수가 적은 것 = 빠른 것)")
-    key = (lambda nm: (res[nm][rs][rk], -n_models(nm), mean(nm, "F1"))) if a.rank else \
+        print(f"[순서] {rs if rs != '평균' else '고른 글들 평균'} 의 {rk} 가 높은 순 (소수 셋째 자리까지, 같으면 모델 수가 적은 것 = 빠른 것, 그다음 평균 F1)")
+
+    def val(nm):
+        return round(mean(nm, rk), 3) if rs == "평균" else res[nm][rs][rk]
+    key = (lambda nm: (val(nm), -n_models(nm), mean(nm, "F1"))) if a.rank else \
         (lambda nm: (mean(nm, "P"), mean(nm, "F1")))
     lst = sorted(hit, key=key, reverse=True) if hit else \
         sorted(res, key=lambda nm: (short(nm), -mean(nm, "F1")))
     if not hit:
         print("조건을 다 만족하는 조합이 없습니다. 가장 덜 모자란 순:")
+    if a.pick_out and hit:
+        open(a.pick_out, "w", encoding="utf-8").write(lst[0])
+        print(f"[1등] {lst[0]}  -> {a.pick_out}")
     print(head)
     for nm in lst[:a.top]:
         print(f"{nm:<{w}}  " + "".join(f"{res[nm][s]['P']:>8.3f}/{res[nm][s]['R']:.3f}/{res[nm][s]['F1']:.3f}" for s in sets) +
