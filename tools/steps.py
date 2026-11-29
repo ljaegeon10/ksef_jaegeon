@@ -191,8 +191,20 @@ def main():
             run(["tools/eval_gold.py", "--src", D + r"\ext_kakao", "--gold", D + r"\ext_gold\gold.json", "--split", "all",
                  "--ner", "n11=./ner_v11_nikl", "--trim", "A", "--hub-ner", hub, "--breakdown", "--bootstrap", "2000",
                  "--bootstrap-ref", "n11 (sentence) NER + 필터"], log)
+        elif step == "final":  # 최종 설정(M8 = v16 + 후처리 + 대화 안 전파)과 공개 모델 비교, M8 기준 신뢰구간 (공개 대화 P1, P2)
+            need("ner_v16_distill/config.json")
+            log = "eval_public_final"
+            open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
+            for title, g in (("공개 대화 P1", D + r"\ext_gold\gold.json"), ("공개 대화 P2", D + r"\ext_gold2\gold.json")):
+                print(f"\n===== {title} =====", flush=True)
+                with open(os.path.join(ROOT, log + ".log"), "a", encoding="utf-8") as f:
+                    f.write(f"\n===== {title} =====\n")
+                run(["tools/eval_gold.py", "--src", D + r"\ext_kakao", "--gold", g, "--split", "all",
+                     "--ner", "v16=./ner_v16_distill,n11=./ner_v11_nikl", "--trim", "A", "--join-space", "--hub-ner", hub,
+                     "--propagate", "v16", "--prop-count", "3", "--prop-ratio", "0.5",
+                     "--bootstrap", "2000", "--bootstrap-ref", "v16 (sentence) + 전파"], log)
         else:
-            raise SystemExit("사용법: steps.py public eval|ext")
+            raise SystemExit("사용법: steps.py public eval|ext|final")
     elif job == "recall":  # 재현율을 더 올리는 시도 (우리 카톡 400줄, 끝말 정리 A, 사전 없음). 기준 모델은 재현율이 높은 ps
         need("ner_v13_ps/config.json")
         lex = D + r"\names\names_generic.json"
