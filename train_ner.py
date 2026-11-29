@@ -68,6 +68,9 @@ ap.add_argument("--kakao-share", type=float, default=0.2, help="학습 데이터
 ap.add_argument("--kakao-neg-ratio", type=float, default=1.0, help="이름 있는 줄 1개당 이름 없는 줄 수")
 ap.add_argument("--kakao-names", default=None, help="검수한 이름 사전 names.json, --kakao 폴더마다 쉼표로: 사전만으로 라벨을 만든다")
 ap.add_argument("--gold", default=None, help="사람이 단 카톡 정답 gold.json (tools/gold_label.py): dev/test 점수 기록")
+ap.add_argument("--extra-labels", default=None,
+                help="KLUE 6종에 더할 개체 종류, 쉼표로 (예: PC,PP = 가상 인물, 반려동물). --extra-ner 파일의 B-PC/I-PP 같은 표지를 그대로 배운다. "
+                     "쓸 때 어떤 종류까지 '이름'으로 볼지 고를 수 있다 (모델 하나로 기준을 바꿈)")
 a = ap.parse_args()
 
 ds = load_dataset("klue/klue", "ner")
@@ -75,7 +78,15 @@ if a.max_train:
     ds["train"] = ds["train"].select(range(a.max_train))
 if a.max_eval:
     ds["validation"] = ds["validation"].select(range(a.max_eval))
-label_list = ds["train"].features["ner_tags"].feature.names
+label_list = list(ds["train"].features["ner_tags"].feature.names)
+if a.extra_labels:  # KLUE 라벨 뒤에 붙인다 (앞 번호는 그대로이므로 KLUE 문장의 표지는 바뀌지 않는다)
+    from datasets import ClassLabel, Sequence
+    label_list += [p + "-" + k.strip() for k in a.extra_labels.split(",") if k.strip() for p in ("B", "I")]
+    _f = ds["train"].features.copy()
+    _f["ner_tags"] = Sequence(ClassLabel(names=label_list))
+    for _k in list(ds):
+        ds[_k] = ds[_k].cast(_f)
+    print(f"더한 개체 종류: {a.extra_labels} -> 라벨 {len(label_list)}개")
 id2label, label2id = dict(enumerate(label_list)), {l: i for i, l in enumerate(label_list)}
 O = label2id["O"]
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

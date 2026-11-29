@@ -85,12 +85,25 @@ def read_lines(path, fmt):
             yield line
 
 
+SUBTYPES = False  # --subtypes: 가상 인물(PS_CHARACTER) -> PC, 반려동물(PS_PET) -> PP 로 따로 적는다 (기본은 PS / 표지 없음)
+
+
 def nikl_kind(label):
     """국립국어원 세부 표지 -> KLUE 6종 또는 None. PS_PET(반려동물)은 사람이 아님."""
     if label.upper().startswith("PS_PET"):
         return None
     k = label[:2].upper()
     return k if k in KLUE else None
+
+
+def nikl_kind_sub(label):
+    """--subtypes 일 때의 표지: PS_CHARACTER -> PC, PS_PET -> PP, 나머지는 nikl_kind 와 같음."""
+    u = label.upper()
+    if u.startswith("PS_PET"):
+        return "PP"
+    if u.startswith("PS_CHARACTER"):
+        return "PC"
+    return nikl_kind(label)
 
 
 def read_nikl(path, stats, with_meta=False, quiet=False):
@@ -129,6 +142,8 @@ def read_nikl(path, stats, with_meta=False, quiet=False):
                         if (ne.get("label", "")[:2].upper() == "PS") and kind:
                             ok = False
                         continue
+                    if SUBTYPES:  # 문장을 빼는 기준은 그대로 두고(같은 문장 집합), 표지만 세부 종류로
+                        kind = nikl_kind_sub(ne.get("label", ""))
                     if kind is None:
                         continue
                     s, t = span
@@ -153,10 +168,13 @@ def main():
     ap.add_argument("--max", type=int, default=0, help="저장할 최대 문장 수 (0 = 전부)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--ps-free", action="store_true", help="사람 이름이 없는 문장만 남긴다")
+    ap.add_argument("--subtypes", action="store_true",
+                    help="nikl: 가상 인물은 PC, 반려동물은 PP 로 따로 적는다 (문장 집합과 순서는 --subtypes 없이 만든 것과 같음)")
     ap.add_argument("--files", default=None, help='폴더 안에서 읽을 파일 이름 모양 (예: "S*" = 국립국어원 구어 파일만)')
     a = ap.parse_args()
-    global FILES
+    global FILES, SUBTYPES
     FILES = a.files
+    SUBTYPES = a.subtypes
     n = kept = 0
     counts = {}
     stats = {"ne_unaligned": 0, "ne_overlap": 0, "sent_dropped_ps_unaligned": 0,

@@ -632,7 +632,9 @@ def main():
     avg_pair = avg_pairs[0] if avg_pairs else []
     for item in a.ner.split(","):
         label, path = item.split("=", 1) if "=" in item else (os.path.basename(item.rstrip("/\\")), item)
-        ner = HFTagger({"person_labels": ["PS", "PER"], "ps_bias": a.ps_bias, "max_len": 256}, device)
+        from pipeline.ner import split_spec
+        path, person = split_spec(path)  # '폴더#PS+PC+PP' = 이름으로 볼 종류를 고름
+        ner = HFTagger({"person_labels": person, "ps_bias": a.ps_bias, "max_len": 256}, device)
         ner.load(path)
         for b in ([-2.0, -1.0, -0.5, 0.0, 0.5, 1.0, 2.0] if a.sweep else [a.ps_bias]):  # 음수 = 이름을 덜 잡음(정밀도↑)
             ner.ps_bias = b
