@@ -188,8 +188,12 @@ def main():
                     help="재현율 우선 최종 설정 (사전 없이): --ner 결과에 끝말 정리 A 와 채팅 필터를 적용하고, --extra-ner 모델들의 결과를 "
                          "합친 뒤, 대화 전체(train+test)로 '대화 안 전파'를 한다. 정규식(전화번호·이메일 등)은 그대로 쓴다")
     ap.add_argument("--extra-ner", default="", help="--recall-mode 에서 합칠 다른 NER 폴더, 쉼표로 (예: ./ner_v2_chat)")
+    ap.add_argument("--join-space", action="store_true", help="공백으로 끊긴 이름 조각을 한 이름으로 묶는다 (평가의 최종 설정과 같게)")
     ap.add_argument("--prop", default="3:0.5", help="--recall-mode 의 대화 안 전파 기준 횟수:비율 (off 면 쓰지 않음)")
     a = ap.parse_args()
+    if a.join_space:
+        import pipeline.ner as _N
+        _N.JOIN_SPACE = True
     if not a.reuse and not (a.src and a.ner):
         ap.error("--src 와 --ner, 또는 --reuse 가 필요합니다")
     if a.reuse and os.path.abspath(a.reuse) == os.path.abspath(a.out):
