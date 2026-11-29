@@ -766,6 +766,20 @@ def main():
             run(["tools/combo_search.py", "--models", models, "--sets", ",".join(sets), "--only", ";".join(only)], "eval_v17")
         else:
             raise SystemExit("사용법: steps.py v17 pool|data|train|eval")
+    elif job == "prop":  # 최종 후보 v16 에 대화 안 전파를 얹으면 우리 대화방 재현율이 얼마나 오르나 (기준은 예전에 정한 3회·0.5, 고르지 않음)
+        need("ner_v16_distill/config.json")
+        log = "eval_prop_v16"
+        open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
+        for k, title in (("gold", "카톡400"), ("gold3", "새카톡gold3"), ("gold4", "새카톡gold4 (이미 한 번 쓴 세트, 분석만)")):
+            g = os.path.join(D, k, "gold.json")
+            if not os.path.exists(g):
+                continue
+            print(f"\n===== {title} =====", flush=True)
+            with open(os.path.join(ROOT, log + ".log"), "a", encoding="utf-8") as f:
+                f.write(f"\n===== {title} =====\n")
+            run(["tools/eval_gold.py", "--src", D + r"\ksef_clean", "--gold", g, "--split", "all", "--ner", "v16=./ner_v16_distill",
+                 "--trim", "A", "--join-space", "--propagate", "v16", "--prop-count", "3", "--prop-ratio", "0.5", "--breakdown",
+                 "--bootstrap", "2000", "--bootstrap-ref", "v16 (sentence) NER + 필터"], log)
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":
