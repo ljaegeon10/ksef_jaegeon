@@ -643,6 +643,12 @@ def main():
             run(["tools/eval_gold.py", "--src", D + r"\ext_kakao", "--gold", g, "--split", "all", "--ner", "v16=./ner_v16_distill",
                  "--trim", "A", "--join-space", "--propagate", "v16", "--prop-count", "3", "--prop-ratio", "0.5", "--breakdown",
                  "--bootstrap", "2000", "--bootstrap-ref", "v16 (sentence) NER + 필터"], log)
+            # 자동 + 애매한 줄만 사람 확인 (미리 정함: '모델 의견 다름' 과 '확률 애매(v16 하나)' 로 10% 를 볼 때의 P/R)
+            print("\n===== 애매한 줄만 사람이 확인 (흉내) =====", flush=True)
+            with open(os.path.join(ROOT, log + ".log"), "a", encoding="utf-8") as f:
+                f.write("\n===== 애매한 줄만 사람이 확인 (흉내) =====\n")
+            run(["tools/review_sim.py", "--models", "v16=./ner_v16_distill,ps=./ner_v13_ps,n11=./ner_v11_nikl,v14=./ner_v14_sns",
+                 "--main", "v16", "--sets", f"새공개대화3={D}\\ext_kakao|{g}|all"], log)
         elif step == "gold4":  # 새 카톡 정답(gold4)에서 미리 정한 조합을 한 번만 (gold4 를 보기 전에 정함)
             pick = "평균 n11+ps+v14 @0.5"  # query 의 [조건 2] (채팅 2종 + 정형 3종 모두 R>=0.9, P>=0.7) 에서 평균 F1 최고
             log = "eval_search_gold4"
