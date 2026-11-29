@@ -845,8 +845,13 @@ def main():
             run(["tools/boost_lab.py", "--model", model, "--sets", ",".join(sets), "--pool", "공개대화,새공개대화", "--guard", "카톡400",
                  "--dataset", "didi0di/Kakao_ChatData", "--ordered-for", "공개대화,새공개대화", "--global-full",
                  "--pick-out", os.path.join(ROOT, "pick_boost.txt")], "eval_boost_lab")
+        elif step == "llm":  # 로컬 LLM 에게 '아직 안 잡힌 낱말이 이름인가' 묻기 (되찾기). 다른 방법은 다시 재지 않음
+            open(os.path.join(ROOT, "eval_boost_llm.log"), "w", encoding="utf-8").close()
+            run(["tools/boost_lab.py", "--model", model, "--sets", ",".join(sets), "--pool", "공개대화,새공개대화", "--guard", "카톡400",
+                 "--windows", "", "--probe", "", "--llm", "Qwen/Qwen2.5-7B-Instruct", "--llm-4bit",
+                 "--pick-out", os.path.join(ROOT, "pick_llm.txt")], "eval_boost_llm")
         else:
-            raise SystemExit("사용법: steps.py lab run [모델 폴더]")
+            raise SystemExit("사용법: steps.py lab run|llm [모델 폴더]")
     elif job == "review":  # 자동 + 애매한 줄만 사람이 확인: 몇 % 의 줄만 보면 재현율 0.9 에 닿나 (정답 세트로 흉내, 분석만)
         need("ner_v16_distill/config.json")
         sets = [f"공개대화={D}\\ext_kakao|{D}\\ext_gold\\gold.json|all", f"새공개대화={D}\\ext_kakao|{D}\\ext_gold2\\gold.json|all",
@@ -854,6 +859,39 @@ def main():
         open(os.path.join(ROOT, "eval_review_sim.log"), "w", encoding="utf-8").close()
         run(["tools/review_sim.py", "--models", "v16=./ner_v16_distill,ps=./ner_v13_ps,n11=./ner_v11_nikl,v14=./ner_v14_sns",
              "--main", "v16", "--sets", ",".join(sets)], "eval_review_sim")
+    elif job == "ft":  # 사람이 단 정답으로 미세 조정 + 이름 바꿔 끼우기 (실제 대화 문맥과 판단 기준을 직접 가르침)
+        need("ner_v16_distill/config.json")
+        pub_d = D + r"\public_eval"
+        room = ",".join(f"{t}={D}\\ksef_clean|{D}\\{k}\\gold.json|all" for k, t in
+                        (("gold", "카톡400"), ("gold2", "카톡gold2"), ("gold3", "카톡gold3"), ("gold4", "카톡gold4"))
+                        if os.path.exists(os.path.join(D, k, "gold.json")))
+        pub = f"공개대화={D}\\ext_kakao|{D}\\ext_gold\\gold.json|all,새공개대화={D}\\ext_kakao|{D}\\ext_gold2\\gold.json|all"
+        guard = ",".join(f"{t}={os.path.join(pub_d, k)}|{os.path.join(pub_d, k, 'gold.json')}|all" for k, t in
+                         (("klue", "KLUE"), ("schift", "문서"), ("townboy", "안내문"), ("nikl_sns", "SNS"), ("nikl_blog", "블로그"))
+                         if os.path.exists(os.path.join(pub_d, k, "gold.json")))
+        common = ["tools/finetune_gold.py", "--base", "./ner_v16_distill", "--room", room, "--pub", pub, "--guard", guard,
+                  "--replay", EX + r"\distill_v16.jsonl", "--pool", D + r"\names\name_pool.json"]
+        pick_f = os.path.join(ROOT, "pick_ft.txt")
+        if step == "run":  # 세 설정(plain, swap, swaponly)을 A/B/C 로 재고 규칙으로 하나 고름 (ext_gold3 는 쓰지 않음)
+            open(os.path.join(ROOT, "eval_ft.log"), "w", encoding="utf-8").close()
+            run(common + ["--pick-out", pick_f], "eval_ft")
+        elif step in ("curve", "final"):
+            pick = open(pick_f, encoding="utf-8").read().strip() if os.path.exists(pick_f) else ""
+            if not pick:
+                raise SystemExit("고른 설정이 없습니다 (ft run 에서 채택 없음이거나 아직 안 돌림)")
+            if step == "curve":  # 정답을 몇 줄 달아야 하는지
+                open(os.path.join(ROOT, "eval_ft_curve.log"), "w", encoding="utf-8").close()
+                run(common + ["--curve", pick], "eval_ft_curve")
+            else:  # 새 공개 대화 정답 ext_gold3 에서 한 번만, 모델 저장
+                log = "eval_ft_final"
+                g = D + r"\ext_gold3\gold.json"
+                need(g)
+                if os.path.exists(os.path.join(ROOT, log + ".log")) and os.path.getsize(os.path.join(ROOT, log + ".log")) > 0:
+                    raise SystemExit(f"{log}.log 가 이미 있습니다. 한 번만 잽니다.")
+                open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
+                run(common + ["--final", pick, "--test", f"새공개대화3={D}\\ext_kakao|{g}|all", "--save", "./ner_v19_ft"], log)
+        else:
+            raise SystemExit("사용법: steps.py ft run|curve|final")
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":

@@ -11,6 +11,8 @@
   조사 떼어 보기   '민지가' 같은 낱말을 '민지 가' 로 띄운 문장을 한 번 더 넣어 본다. 거기서 새로 잡힌 이름을 더한다.
   틀에 넣어 보기   아직 안 잡힌 낱말(조사 뗀 2~4글자)을 뜻이 분명한 틀('{X}아 뭐해', '어제 {X}랑 놀았어', '{X} 씨 안녕하세요')에 넣어
                    세 틀 모두에서 모델이 이름이라고 확신(기준 이상)하면 그 낱말을 이름으로 더한다 (모델을 이름 사전처럼 쓰기).
+  LLM 에게 묻기    (--llm 모델) 아직 안 잡힌 낱말마다 로컬 지시형 LLM 에게 '이 문장에서 이 말이 사람 이름인가'를 묻는다 (앞 두 줄도 보여 줌).
+                   지금까지는 LLM 을 NER 이 잡은 후보를 '거르는' 데만 썼다. 여기서는 NER 이 못 본 낱말을 '되찾는' 데 쓴다.
 채택 규칙 (미리 정함): --pool 에 적은 세트들을 합쳐 '더 맞힌 수 >= 3 이고 더 맞힌 수 >= 2 × 더 틀린 수' 인 방법만 채택.
   --guard 세트(예: 우리 대화방)에서 '더 틀린 수 - 더 맞힌 수' 가 2 를 넘으면 채택하지 않는다.
   한 방법에 설정이 여러 개면 (더 맞힌 수 - 더 틀린 수)가 가장 큰 것, 같으면 먼저 적힌 것.
@@ -21,6 +23,7 @@ import json
 import os
 import re
 import sys
+import time
 from collections import Counter
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -63,6 +66,9 @@ def main():
     ap.add_argument("--windows", default="2,10,30")
     ap.add_argument("--counts", default="1,2")
     ap.add_argument("--probe", default="0.9,0.98,0.995")
+    ap.add_argument("--llm", default=None, help="LLM 에게 묻기에 쓸 모델 (예: Qwen/Qwen2.5-7B-Instruct)")
+    ap.add_argument("--llm-4bit", action="store_true")
+    ap.add_argument("--llm-thresh", default="0.5,0.8,0.95")
     ap.add_argument("--global-full", action="store_true", help="전체 전파도 시험 (원래 말뭉치 전체를 모델로 한 번 훑음, 몇 분)")
     ap.add_argument("--apply", default=None)
     ap.add_argument("--pick-out", default=None)
@@ -184,7 +190,8 @@ def main():
             probe_cache[w] = min(sc[w])
         return {w: probe_cache[w] for w in words}
 
-    def b_probe(L, P, info, th):
+    def candidates(L, P):
+        """아직 이름으로 안 잡힌 낱말 (조사를 뗀 한글 2~4글자, 낱말 처음) -> 줄마다 [(시작, 끝, 낱말)]."""
         cands = []
         for t, sp in zip(L, P):
             row = []
@@ -200,15 +207,43 @@ def main():
                 if not any(x < e0 and s0 < y for x, y in sp):
                     row.append((s0, e0, stem))
             cands.append(row)
+        return cands
+
+    def b_probe(L, P, info, th):
+        cands = candidates(L, P)
         sc = probe_scores([w for row in cands for _, _, w in row])
         return [sorted(list(sp) + [(s, e) for s, e, w in row if sc[w] >= th]) for sp, row in zip(P, cands)]
 
+    llm, llm_cache = None, {}
+
+    def b_llm(L, P, info, th):
+        nonlocal llm
+        if llm is None:
+            from pipeline.verifier import LLMVerifier
+            llm = LLMVerifier(a.llm, device, four_bit=a.llm_4bit, style="balanced")
+        corpus, idx = info
+        cands = candidates(L, P)
+        todo = []
+        for t, row, p in zip(L, cands, idx):
+            ctx = corpus[max(0, p - 2):p] if p is not None else []
+            for s0, e0, _ in row:
+                if (t, s0, e0) not in llm_cache:
+                    todo.append((t, s0, e0, ctx))
+        if todo:
+            t0 = time.time()
+            for it, v in zip(todo, llm.score(todo)):
+                llm_cache[it[:3]] = v
+            print(f"    (LLM 에게 물은 낱말 {len(todo)}개, {time.time() - t0:.0f}초, 낱말당 {(time.time() - t0) * 1000 / len(todo):.0f} ms)", flush=True)
+        return [sorted(list(sp) + [(s, e) for s, e, _ in row if llm_cache[(t, s, e)] >= th]) for t, sp, row in zip(L, P, cands)]
+
     def configs():
-        out = [(f"local:{W}:{k}", "가까운 줄 전파") for W in a.windows.split(",") for k in a.counts.split(",")]
+        out = [(f"local:{W}:{k}", "가까운 줄 전파") for W in a.windows.split(",") if W.strip() for k in a.counts.split(",")]
         if global_names is not None:
             out.append(("global", "전체 전파"))
         out.append(("josa", "조사 떼어 보기"))
-        out += [(f"probe:{th}", "틀에 넣어 보기") for th in a.probe.split(",")]
+        out += [(f"probe:{th}", "틀에 넣어 보기") for th in a.probe.split(",") if th.strip()]
+        if a.llm:
+            out += [(f"llm:{th}", "LLM 에게 묻기") for th in a.llm_thresh.split(",")]
         return out
 
     def run(cfg, L, P, info):
@@ -221,6 +256,8 @@ def main():
             return b_josa(L, P, info)
         if k[0] == "probe":
             return b_probe(L, P, info, float(k[1]))
+        if k[0] == "llm":
+            return b_llm(L, P, info, float(k[1]))
         raise SystemExit(f"모르는 방법: {cfg}")
 
     def tpfp(G, P):
@@ -274,7 +311,7 @@ def main():
         print(f"  {cfg:<16} 더 맞힘 {dtp:>3}  더 틀림 {dfp:>3}  {'O' if ok else '-'}" + ("  (지킬 세트에서 손해)" if harm else ""))
         if ok and (fam not in picks or dtp - dfp > picks[fam][1]):
             picks[fam] = (cfg, dtp - dfp)
-    order = ["조사 떼어 보기", "틀에 넣어 보기", "가까운 줄 전파", "전체 전파"]
+    order = ["조사 떼어 보기", "틀에 넣어 보기", "LLM 에게 묻기", "가까운 줄 전파", "전체 전파"]
     chosen = ",".join(picks[f][0] for f in order if f in picks)
     print(f"[채택한 조합] {chosen or '(없음)'}")
     if a.pick_out:
