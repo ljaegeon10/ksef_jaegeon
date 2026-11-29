@@ -941,6 +941,57 @@ def main():
                      "--ner-metrics", "./ner_v16_distill/ner_metrics.json", "--micro-batch", "2"], "llm8_run_" + m.replace(".", ""))
         else:
             raise SystemExit("사용법: steps.py llm8 data | run [모델]  (모델: " + ", ".join(models) + ")")
+    elif job == "msg":  # 이름이 기호로 가려진 실제 메신저 대화로 학습 (AI Hub 한국어 SNS, 국립국어원 메신저 말뭉치 등)
+        out = EX + r"\messenger.jsonl"
+        pub = D + r"\public_eval"
+        if step == "inspect":  # steps.py msg inspect <폴더>
+            if len(sys.argv) < 4:
+                raise SystemExit("사용법: steps.py msg inspect <받은 데이터 폴더>")
+            run(["tools/messenger_ner.py", "inspect", "--src", sys.argv[3]], "msg_inspect")
+        elif step == "build":  # steps.py msg build <폴더> "<이름 표시 정규식>" ["<다른 개인정보 표시 정규식>"]
+            if len(sys.argv) < 5:
+                raise SystemExit('사용법: steps.py msg build <폴더> "<이름 표시>" ["<다른 표시>"]')
+            need("ner_v16_distill/config.json")
+            texts = [os.path.join(D, "ext_kakao", "오리지널", f"{x}.jsonl") for x in ("train", "test")]
+            golds = [f"{t}={D}\\{src}|{D}\\{k}\\gold.json|all" for k, src, t in
+                     (("ext_gold", "ext_kakao", "P1"), ("ext_gold2", "ext_kakao", "P2"), ("ext_gold3", "ext_kakao", "P3"),
+                      ("gold", "ksef_clean", "R1"), ("gold3", "ksef_clean", "R2"), ("gold4", "ksef_clean", "R3"))
+                     if os.path.exists(os.path.join(D, k, "gold.json"))]
+            cmd = ["tools/messenger_ner.py", "build", "--src", sys.argv[3], "--name-tags", sys.argv[4],
+                   "--teacher", "./ner_v16_distill", "--pool", D + r"\names\name_pool.json",
+                   "--exclude-texts", ",".join(t for t in texts if os.path.exists(t)), "--exclude-gold", ",".join(golds), "--out", out]
+            if len(sys.argv) > 5 and sys.argv[5].strip():
+                cmd += ["--other-tags", sys.argv[5]]
+            run(cmd, "msg_build")
+        elif step == "train":
+            need(out)
+            train("ner_v19_msg", [EX + r"\distill_v16.jsonl", out], "train_v19")
+        elif step == "eval":  # 미리 정한 기준: (1) 공개 대화 P1·P2 평균 F1 이 v16 보다 0.01 이상 높고 (2) 나머지 글의 평균 F1 이 0.01 넘게 낮지 않을 것
+            need("ner_v19_msg/config.json")
+            sets = [f"P1={D}\\ext_kakao|{D}\\ext_gold\\gold.json|all", f"P2={D}\\ext_kakao|{D}\\ext_gold2\\gold.json|all",
+                    f"R1={D}\\ksef_clean|{D}\\gold\\gold.json|all", f"R2={D}\\ksef_clean|{D}\\gold3\\gold.json|all"]
+            for k, t in (("nikl_sns", "SNS"), ("nikl_blog", "블로그"), ("klue", "KLUE"), ("schift", "문서"), ("townboy", "안내문")):
+                if os.path.exists(os.path.join(pub, k, "gold.json")):
+                    sets.append(f"{t}={os.path.join(pub, k)}|{os.path.join(pub, k, 'gold.json')}|all")
+            js = os.path.join(ROOT, "eval_v19.json")
+            open(os.path.join(ROOT, "eval_v19.log"), "w", encoding="utf-8").close()
+            run(["tools/combo_search.py", "--models", "v16=./ner_v16_distill,v19=./ner_v19_msg", "--sets", ",".join(sets),
+                 "--only", "단독 v16 @0.5;단독 v19 @0.5;단독 v19 @0.7", "--out", js], "eval_v19")
+            import json
+            r = json.load(open(js, encoding="utf-8"))["results"]
+            f1 = lambda m, ss: sum(r[m][x]["F1"] for x in ss) / len(ss)
+            chat = ["P1", "P2"]
+            rest = [x for x in r["단독 v16 @0.5"] if x not in chat]
+            d_chat = f1("단독 v19 @0.5", chat) - f1("단독 v16 @0.5", chat)
+            d_rest = f1("단독 v19 @0.5", rest) - f1("단독 v16 @0.5", rest)
+            ok = d_chat >= 0.01 and d_rest >= -0.01
+            msg = (f"\n[판정] 공개 대화 P1·P2 평균 F1 차이 {d_chat:+.3f} (기준 +0.010 이상), 나머지 {len(rest)}개 글 평균 F1 차이 {d_rest:+.3f} "
+                   f"(기준 −0.010 이상) -> {'통과: ext_gold3 에서 한 번 확인' if ok else '통과하지 못함'}")
+            print(msg)
+            with open(os.path.join(ROOT, "eval_v19.log"), "a", encoding="utf-8") as f:
+                f.write(msg + "\n")
+        else:
+            raise SystemExit("사용법: steps.py msg inspect|build|train|eval")
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":
