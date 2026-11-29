@@ -847,6 +847,13 @@ def main():
                  "--pick-out", os.path.join(ROOT, "pick_boost.txt")], "eval_boost_lab")
         else:
             raise SystemExit("사용법: steps.py lab run [모델 폴더]")
+    elif job == "review":  # 자동 + 애매한 줄만 사람이 확인: 몇 % 의 줄만 보면 재현율 0.9 에 닿나 (정답 세트로 흉내, 분석만)
+        need("ner_v16_distill/config.json")
+        sets = [f"공개대화={D}\\ext_kakao|{D}\\ext_gold\\gold.json|all", f"새공개대화={D}\\ext_kakao|{D}\\ext_gold2\\gold.json|all",
+                f"카톡400={D}\\ksef_clean|{D}\\gold\\gold.json|all", f"새카톡gold3={D}\\ksef_clean|{D}\\gold3\\gold.json|all"]
+        open(os.path.join(ROOT, "eval_review_sim.log"), "w", encoding="utf-8").close()
+        run(["tools/review_sim.py", "--models", "v16=./ner_v16_distill,ps=./ner_v13_ps,n11=./ner_v11_nikl,v14=./ner_v14_sns",
+             "--main", "v16", "--sets", ",".join(sets)], "eval_review_sim")
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":
