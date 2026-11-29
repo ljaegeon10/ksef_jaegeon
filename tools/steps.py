@@ -606,6 +606,17 @@ def main():
             only = ";".join([sys.argv[3]] + [c for c in compare if c != sys.argv[3]])
             run(["tools/combo_search.py", "--models", models, "--sets", f"새공개대화={D}\\ext_kakao|{g}|all",
                  "--only", only, "--goal", "0.9,0.7"], log)
+        elif step == "recall":  # 재현율 우선 설정을 미리 정한다 (ext_gold3 를 보기 전에, 저장된 search chat 결과로만)
+            # 규칙: 두 대화(공개대화, 카톡400) 모두 P >= 0.7 인 조합 중 두 대화 평균 재현율 최고 (같으면 모델 수 적은 것, 그다음 평균 F1)
+            js = os.path.join(ROOT, "eval_search_chat.json")
+            need("eval_search_chat.json")
+            pick = os.path.join(ROOT, "pick_recall.txt")
+            open(os.path.join(ROOT, "eval_search_recall.log"), "w", encoding="utf-8").close()
+            run(["tools/combo_query.py", "--json", js, "--sets", "공개대화,카톡400", "--min-r", "0", "--min-p", "0.7",
+                 "--rank", "평균:R", "--top", "15", "--pick-out", pick], "eval_search_recall")
+            print("\n참고: 정밀도 조건 없이 재현율만 본 순서 (재현율의 끝이 어디인지)", flush=True)
+            run(["tools/combo_query.py", "--json", js, "--sets", "공개대화,카톡400", "--min-r", "0", "--min-p", "0",
+                 "--rank", "평균:R", "--top", "8"], "eval_search_recall")
         elif step == "ext3":  # 새 공개 대화 정답 ext_gold3 (v17 학습 뒤에 단 세트)에서 한 번만: 미리 정한 비교 + 신뢰구간·놓친 종류
             log = "eval_search_ext3"
             g = D + r"\ext_gold3\gold.json"
@@ -614,10 +625,15 @@ def main():
             if os.path.exists(os.path.join(ROOT, log + ".log")) and os.path.getsize(os.path.join(ROOT, log + ".log")) > 0:
                 raise SystemExit(f"{log}.log 가 이미 있습니다. 한 번만 잽니다.")
             open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
-            models = "n11=./ner_v11_nikl,ps=./ner_v13_ps,v14=./ner_v14_sns,v16=./ner_v16_distill,v17=./ner_v17_names"
-            only = ["단독 v17 @0.5", "단독 v16 @0.5", "검토 ps→v14 @0.3", "평균 n11+ps+v14 @0.5", "단독 n11 @0.5"]  # 첫 줄이 비교 기준
+            models = "n11=./ner_v11_nikl,ps=./ner_v13_ps,v14=./ner_v14_sns,v15=./ner_v15_mix,v16=./ner_v16_distill,v17=./ner_v17_names"
+            only = ["단독 v16 @0.5", "단독 v17 @0.5", "검토 ps→v14 @0.3", "평균 n11+ps+v14 @0.5", "단독 n11 @0.5"]  # 첫 줄(최종 후보 v16)이 비교 기준
+            pick = os.path.join(ROOT, "pick_recall.txt")  # search recall 이 미리 정한 재현율 우선 설정 (있으면)
+            if os.path.exists(pick):
+                only.append(open(pick, encoding="utf-8").read().strip())
+            only.append("합집합 ps+v16")  # 참고: 재현율의 끝 (정밀도는 보지 않음)
+            only = list(dict.fromkeys(only))
             run(["tools/combo_search.py", "--models", models, "--sets", f"새공개대화3={D}\\ext_kakao|{g}|all",
-                 "--only", ";".join(only), "--analyze", "2000"], log)
+                 "--only", ";".join(only), "--analyze", "2000", "--goal", "0.9,0.7"], log)
         elif step == "gold4":  # 새 카톡 정답(gold4)에서 미리 정한 조합을 한 번만 (gold4 를 보기 전에 정함)
             pick = "평균 n11+ps+v14 @0.5"  # query 의 [조건 2] (채팅 2종 + 정형 3종 모두 R>=0.9, P>=0.7) 에서 평균 F1 최고
             log = "eval_search_gold4"
