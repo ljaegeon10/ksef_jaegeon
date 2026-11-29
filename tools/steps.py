@@ -910,6 +910,37 @@ def main():
                 run(common + ["--final", pick, "--test", f"새공개대화3={D}\\ext_kakao|{g}|all", "--save", "./ner_v19_ft"], log)
         else:
             raise SystemExit("사용법: steps.py ft run|curve|final")
+    elif job == "fpkind":  # 헛잡음이 어떤 말인지 (말뭉치 사람이름 / 일반 낱말 / 채팅 낱말 / 드문 말), 최종 설정 기준, 숫자만
+        need("ner_v16_distill/config.json")
+        pub = D + r"\public_eval"
+        sets = [f"공개대화={D}\\ext_kakao|{D}\\ext_gold\\gold.json|all", f"새공개대화={D}\\ext_kakao|{D}\\ext_gold2\\gold.json|all",
+                f"카톡400={D}\\ksef_clean|{D}\\gold\\gold.json|all", f"카톡gold3={D}\\ksef_clean|{D}\\gold3\\gold.json|all"]
+        for k, t in (("nikl_sns", "SNS"), ("nikl_blog", "블로그")):
+            if os.path.exists(os.path.join(pub, k, "gold.json")):
+                sets.append(f"{t}={os.path.join(pub, k)}|{os.path.join(pub, k, 'gold.json')}|all")
+        open(os.path.join(ROOT, "eval_fpkind.log"), "w", encoding="utf-8").close()
+        run(["tools/fp_kinds.py", "--model", "./ner_v16_distill", "--nikl", EX + r"\nikl2020.jsonl", "--dataset", "didi0di/Kakao_ChatData",
+             "--sets", ",".join(sets)], "eval_fpkind")
+    elif job == "llm8":  # 최종 설정(M8 = v16 + 후처리 + 대화 안 전파)으로 비식별화 데이터를 다시 만들고 LLM 실험을 다시 한다
+        out = D + r"\ksef_m8"
+        models = ["qwen2.5-0.5b", "polyglot-ko-1.3b", "qwen2.5-1.5b"]
+        if step == "data":
+            need("ner_v16_distill/config.json")
+            if os.path.exists(out):
+                raise SystemExit(f"{out} 가 이미 있습니다. 덮어쓰지 않습니다 (지우거나 이름을 바꾼 뒤 다시).")
+            cmd = ["tools/make_abc.py", "--src", D + r"\ksef_clean", "--ner", "./ner_v16_distill", "--recall-mode", "--prop", "3:0.5",
+                   "--join-space", "--out", out]
+            if os.path.exists(D + r"\ksef_v7"):
+                cmd += ["--compare-with", D + r"\ksef_v7"]  # 예전 LLM 실험 데이터와 제거 위치가 얼마나 같은지 (숫자만)
+            run(cmd, "llm8_data")
+        elif step == "run":  # 모델 하나씩 (끊기면 같은 명령으로 이어서). 인자 없으면 세 모델을 차례로
+            need(os.path.join(out, "stats.json"))
+            todo = [sys.argv[3]] if len(sys.argv) > 3 else models
+            for m in todo:
+                run(["run_all.py", "--profile", "kakao", "--abc-dir", out, "--models", m,
+                     "--ner-metrics", "./ner_v16_distill/ner_metrics.json", "--micro-batch", "2"], "llm8_run_" + m.replace(".", ""))
+        else:
+            raise SystemExit("사용법: steps.py llm8 data | run [모델]  (모델: " + ", ".join(models) + ")")
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":
