@@ -106,7 +106,8 @@ def main():
 
     probs = {}  # (글, 모델) -> 확률
     for lab, path in models:
-        tg = HFTagger({"person_labels": ["PS", "PER"], "max_len": 256}, device)
+        path, person = N.split_spec(path)  # '폴더#PS+PC+PP' = 이름으로 볼 종류를 고름
+        tg = HFTagger({"person_labels": person, "max_len": 256}, device)
         tg.load(path)
         if tg.mode != "sentence":
             raise SystemExit(f"{lab}: 문장 단위 모델만 조합할 수 있습니다")

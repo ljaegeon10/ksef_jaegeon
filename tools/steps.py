@@ -46,12 +46,14 @@ def run(args, log, show=True):
         return p.wait()
 
 
-def train(out, extra, log, extra_max=None):
+def train(out, extra, log, extra_max=None, more=None):
     path = os.path.join(ROOT, log + ".log")
     open(path, "w", encoding="utf-8").write(f"시작 {now()}\n")
     args = TRAIN_BASE + ["--extra-ner", ",".join(extra), "--output", "./" + out]
     if extra_max:
         args += ["--extra-max", str(extra_max)]
+    if more:
+        args += list(more)
     rc = run(args, log, show=False)
     with open(path, "a", encoding="utf-8") as f:
         f.write(f"끝 {now()} (종료 코드 {rc})\n")
@@ -796,6 +798,55 @@ def main():
             run(["tools/eval_gold.py", "--src", src, "--gold", g, "--split", "all", "--ner", "v16=./ner_v16_distill",
                  "--trim", "A", "--join-space", "--propagate", "v16", "--prop-count", "3", "--prop-ratio", "0.5", "--breakdown",
                  "--bootstrap", "2000", "--bootstrap-ref", "v16 (sentence) NER + 필터"], log)
+    elif job == "sub":  # 이름의 세부 종류(실제 사람 PS / 가상 인물 PC / 반려동물 PP)를 따로 배운 모델 v18: 모델 하나로 '어디까지 이름으로 볼지' 고름
+        pub, fin = D + r"\public_eval", D + r"\public_eval_final"
+        subf = EX + r"\nikl2020_sub.jsonl"
+        out = EX + r"\distill_v18.jsonl"
+        chat = [f"공개대화={D}\\ext_kakao|{D}\\ext_gold\\gold.json|all", f"새공개대화={D}\\ext_kakao|{D}\\ext_gold2\\gold.json|all",
+                f"카톡400={D}\\ksef_clean|{D}\\gold\\gold.json|all"]
+        if step == "import":  # 말뭉치를 세부 종류 표지로 다시 읽기 (문장 집합은 nikl2020.jsonl 과 같음)
+            run(["tools/ner_import.py", "--format", "nikl", "--src", NIKL, "--subtypes", "--out", subf], "prep_v18", show=False)
+            text = open(os.path.join(ROOT, "prep_v18.log"), encoding="utf-8", errors="replace").read().split("\n")
+            print("\n".join(x for x in text if x.startswith(("문장", "위치"))))
+        elif step == "check":  # 놓친 이름·헛잡음이 사람/가상 인물/반려동물 중 무엇인지 (말뭉치 표지 기준, 숫자만)
+            need(subf)
+            need("ner_v16_distill/config.json")
+            open(os.path.join(ROOT, "eval_kind_check.log"), "w", encoding="utf-8").close()
+            run(["tools/kind_check.py", "--nikl-sub", subf, "--model", "./ner_v16_distill", "--sets", ",".join(chat)], "eval_kind_check")
+        elif step == "data":
+            need(subf)
+            need(EX + r"\distill_v16.jsonl")
+            tests = [os.path.join(d_, k, "오리지널", "test.jsonl") for d_ in (pub, fin)
+                     for k in ("nikl_sns", "nikl_blog", "klue", "schift", "townboy")]
+            run(["tools/subtype_relabel.py", "--base", EX + r"\distill_v16.jsonl", "--nikl-sub", subf,
+                 "--exclude-texts", ",".join(t for t in tests if os.path.exists(t)), "--out", out], "prep_v18")
+        elif step == "train":
+            need(out)
+            train("ner_v18_sub", [out], "train_v18", more=["--extra-labels", "PC,PP"])
+        elif step == "eval":  # 같은 모델 v18 을 네 가지 기준으로: 사람만 / +가상 인물(지금까지의 기준) / +반려동물 / 모두. v16 과 비교
+            need("ner_v18_sub/config.json")
+            models = ("v16=./ner_v16_distill,사람만=./ner_v18_sub,사람과캐릭터=./ner_v18_sub#PS+PC,"
+                      "사람과반려동물=./ner_v18_sub#PS+PP,모두=./ner_v18_sub#PS+PC+PP")
+            sets = list(chat)
+            for k, t in (("nikl_sns", "SNS"), ("nikl_blog", "블로그"), ("klue", "KLUE"), ("schift", "문서"), ("townboy", "안내문")):
+                if os.path.exists(os.path.join(pub, k, "gold.json")):
+                    sets.append(f"{t}={os.path.join(pub, k)}|{os.path.join(pub, k, 'gold.json')}|all")
+            only = [f"단독 {m} @0.5" for m in ("v16", "사람만", "사람과캐릭터", "사람과반려동물", "모두")]
+            open(os.path.join(ROOT, "eval_v18.log"), "w", encoding="utf-8").close()
+            run(["tools/combo_search.py", "--models", models, "--sets", ",".join(sets), "--only", ";".join(only)], "eval_v18")
+        else:
+            raise SystemExit("사용법: steps.py sub import|check|data|train|eval")
+    elif job == "lab":  # 학습 없이 재현율을 올리는 방법들 시험 (가까운 줄 전파, 전체 전파, 조사 떼어 보기, 틀에 넣어 보기), 규칙으로 채택
+        model = sys.argv[3] if len(sys.argv) > 3 else "./ner_v16_distill"
+        sets = [f"공개대화={D}\\ext_kakao|{D}\\ext_gold\\gold.json|all", f"새공개대화={D}\\ext_kakao|{D}\\ext_gold2\\gold.json|all",
+                f"카톡400={D}\\ksef_clean|{D}\\gold\\gold.json|all"]
+        if step == "run":
+            open(os.path.join(ROOT, "eval_boost_lab.log"), "w", encoding="utf-8").close()
+            run(["tools/boost_lab.py", "--model", model, "--sets", ",".join(sets), "--pool", "공개대화,새공개대화", "--guard", "카톡400",
+                 "--dataset", "didi0di/Kakao_ChatData", "--ordered-for", "공개대화,새공개대화", "--global-full",
+                 "--pick-out", os.path.join(ROOT, "pick_boost.txt")], "eval_boost_lab")
+        else:
+            raise SystemExit("사용법: steps.py lab run [모델 폴더]")
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":

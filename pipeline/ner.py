@@ -330,6 +330,13 @@ class HFTagger:
         self._load(d)
 
 
+def split_spec(path):
+    """'폴더#PS+PC+PP' -> (폴더, 이름으로 볼 개체 종류들). '#' 뒤가 없으면 사람 이름만 (PS, PER).
+    세부 종류를 따로 배운 모델(train_ner.py --extra-labels PC,PP)에서 어디까지 '이름'으로 볼지 고를 때 쓴다."""
+    path, _, labs = path.partition("#")
+    return path, ([x.strip() for x in labs.split("+") if x.strip()] if labs else ["PS", "PER"])
+
+
 def _read_mode(path):
     """train_ner.py 가 남긴 ksef_ner.json 의 입력 방식 (없으면 기존 글자 단위)."""
     try:
