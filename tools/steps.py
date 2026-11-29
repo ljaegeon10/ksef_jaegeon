@@ -634,6 +634,13 @@ def main():
             only = list(dict.fromkeys(only))
             run(["tools/combo_search.py", "--models", models, "--sets", f"새공개대화3={D}\\ext_kakao|{g}|all",
                  "--only", ";".join(only), "--analyze", "2000", "--goal", "0.9,0.7"], log)
+            # 최종 통합 설정 (v16 + 끝말 정리 A + 공백 묶기 + 필터 + 대화 안 전파 3회·0.5, 늘 같은 설정): 미리 정한 주 결과
+            print("\n===== 최종 통합 설정: v16 + 대화 안 전파 (3, 0.5) =====", flush=True)
+            with open(os.path.join(ROOT, log + ".log"), "a", encoding="utf-8") as f:
+                f.write("\n===== 최종 통합 설정: v16 + 대화 안 전파 (3, 0.5) =====\n")
+            run(["tools/eval_gold.py", "--src", D + r"\ext_kakao", "--gold", g, "--split", "all", "--ner", "v16=./ner_v16_distill",
+                 "--trim", "A", "--join-space", "--propagate", "v16", "--prop-count", "3", "--prop-ratio", "0.5", "--breakdown",
+                 "--bootstrap", "2000", "--bootstrap-ref", "v16 (sentence) NER + 필터"], log)
         elif step == "gold4":  # 새 카톡 정답(gold4)에서 미리 정한 조합을 한 번만 (gold4 를 보기 전에 정함)
             pick = "평균 n11+ps+v14 @0.5"  # query 의 [조건 2] (채팅 2종 + 정형 3종 모두 R>=0.9, P>=0.7) 에서 평균 F1 최고
             log = "eval_search_gold4"
