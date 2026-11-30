@@ -1003,6 +1003,15 @@ def main():
                 f.write(msg + "\n")
         else:
             raise SystemExit("사용법: steps.py msg inspect|build|train|eval  (맨 끝에 real 을 붙이면 실제 한국 이름만 넣는 변형 v20)")
+    elif job == "room":  # 대화방 단위 처리: 정밀도 0.8·재현율 0.9 를 함께 넘는 구성 찾기 (줄 단위 × 대화 단위 판단)
+        for m in ("ner_v16_distill", "ner_v11_nikl", "ner_v13_ps", "ner_v14_sns"):
+            need(m + "/config.json")
+        sets = [f"R1={D}\\ksef_clean|{D}\\gold\\gold.json|all", f"R2={D}\\ksef_clean|{D}\\gold3\\gold.json|all",
+                f"R3={D}\\ksef_clean|{D}\\gold4\\gold.json|all",
+                f"P1={D}\\ext_kakao|{D}\\ext_gold\\gold.json|all", f"P2={D}\\ext_kakao|{D}\\ext_gold2\\gold.json|all"]
+        open(os.path.join(ROOT, "eval_room_lab.log"), "w", encoding="utf-8").close()
+        run(["tools/room_lab.py", "--models", "v16=./ner_v16_distill,n11=./ner_v11_nikl,ps=./ner_v13_ps,v14=./ner_v14_sns",
+             "--sets", ",".join(sets), "--pick", "R1,R2", "--check", "R3,P1,P2", "--top", "20"], "eval_room_lab")
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":
