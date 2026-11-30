@@ -260,6 +260,8 @@ def main():
     stats = {"ner": a.ner, "ps_bias": a.ps_bias, "ner2": a.ner2, "ps_bias2": a.ps_bias2 if a.ner2 else None,
              "unreviewed": det.unrev, "amb_by": det.amb_by, "avg_thresh": a.avg_thresh, "auto_amb": a.auto_amb, "auto_amb_moved": auto_moved,
              "pseudo_style": a.pseudo_style, "lines": {}, "detected": {}}
+    if a.recall_mode:  # 재현율 우선 설정의 값도 남긴다 (기준값, 전파·걸러내기 수)
+        stats["recall_mode"] = dict(rstats, prop=a.prop, drop=a.drop, join_space=a.join_space)
     for s in ("train", "test"):  # train 부터 처리 -> 가명 배정 순서 고정
         texts, sp = splits[s], spans[s]
         write(os.path.join(a.out, "오리지널", f"{s}.jsonl"), texts)
