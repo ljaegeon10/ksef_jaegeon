@@ -942,7 +942,12 @@ def main():
         else:
             raise SystemExit("사용법: steps.py llm8 data | run [모델]  (모델: " + ", ".join(models) + ")")
     elif job == "msg":  # 이름이 기호로 가려진 실제 메신저 대화로 학습 (AI Hub 한국어 SNS, 국립국어원 메신저 말뭉치 등)
-        out = EX + r"\messenger.jsonl"
+        # 변형 real: 기호 자리에 실제 한국 이름만 (무작위 음절 이름·외국 이름 없이), 이름 없는 줄을 2배로 -> v20
+        real = len(sys.argv) > 3 and sys.argv[-1] == "real"
+        if real:
+            sys.argv = sys.argv[:-1]
+        out = EX + (r"\messenger_real.jsonl" if real else r"\messenger.jsonl")
+        mname, mlog = ("ner_v20_msgreal", "v20") if real else ("ner_v19_msg", "v19")
         pub = D + r"\public_eval"
         if step == "inspect":  # steps.py msg inspect <폴더>
             if len(sys.argv) < 4:
@@ -963,39 +968,41 @@ def main():
             cmd = ["tools/messenger_ner.py", "build", "--src", sys.argv[3], "--name-tags", name_tags,
                    "--teacher", "./ner_v16_distill", "--pool", D + r"\names\name_pool.json",
                    "--exclude-texts", ",".join(t for t in texts if os.path.exists(t)), "--exclude-gold", ",".join(golds),
-                   "--max-pos", "80000", "--max-neg", "80000", "--out", out]
+                   "--max-pos", "80000", "--max-neg", "160000" if real else "80000", "--out", out]
+            if real:
+                cmd += ["--kinds", "한국 이름:0.7,성+이름:0.3"]
             if other_tags.strip():
                 cmd += ["--other-tags", other_tags]
-            run(cmd, "msg_build")
+            run(cmd, "msg_build" + ("_real" if real else ""))
         elif step == "train":
             need(out)
-            train("ner_v19_msg", [EX + r"\distill_v16.jsonl", out], "train_v19")
+            train(mname, [EX + r"\distill_v16.jsonl", out], "train_" + mlog)
         elif step == "eval":  # 미리 정한 기준: (1) 공개 대화 P1·P2 평균 F1 이 v16 보다 0.01 이상 높고 (2) 나머지 글의 평균 F1 이 0.01 넘게 낮지 않을 것
-            need("ner_v19_msg/config.json")
+            need(mname + "/config.json")
             sets = [f"P1={D}\\ext_kakao|{D}\\ext_gold\\gold.json|all", f"P2={D}\\ext_kakao|{D}\\ext_gold2\\gold.json|all",
                     f"R1={D}\\ksef_clean|{D}\\gold\\gold.json|all", f"R2={D}\\ksef_clean|{D}\\gold3\\gold.json|all"]
             for k, t in (("nikl_sns", "SNS"), ("nikl_blog", "블로그"), ("klue", "KLUE"), ("schift", "문서"), ("townboy", "안내문")):
                 if os.path.exists(os.path.join(pub, k, "gold.json")):
                     sets.append(f"{t}={os.path.join(pub, k)}|{os.path.join(pub, k, 'gold.json')}|all")
-            js = os.path.join(ROOT, "eval_v19.json")
-            open(os.path.join(ROOT, "eval_v19.log"), "w", encoding="utf-8").close()
-            run(["tools/combo_search.py", "--models", "v16=./ner_v16_distill,v19=./ner_v19_msg", "--sets", ",".join(sets),
-                 "--only", "단독 v16 @0.5;단독 v19 @0.5;단독 v19 @0.7", "--out", js], "eval_v19")
+            js = os.path.join(ROOT, f"eval_{mlog}.json")
+            open(os.path.join(ROOT, f"eval_{mlog}.log"), "w", encoding="utf-8").close()
+            run(["tools/combo_search.py", "--models", f"v16=./ner_v16_distill,{mlog}=./{mname}", "--sets", ",".join(sets),
+                 "--only", f"단독 v16 @0.5;단독 {mlog} @0.5;단독 {mlog} @0.7", "--out", js], f"eval_{mlog}")
             import json
             r = json.load(open(js, encoding="utf-8"))["results"]
             f1 = lambda m, ss: sum(r[m][x]["F1"] for x in ss) / len(ss)
             chat = ["P1", "P2"]
             rest = [x for x in r["단독 v16 @0.5"] if x not in chat]
-            d_chat = f1("단독 v19 @0.5", chat) - f1("단독 v16 @0.5", chat)
-            d_rest = f1("단독 v19 @0.5", rest) - f1("단독 v16 @0.5", rest)
+            d_chat = f1(f"단독 {mlog} @0.5", chat) - f1("단독 v16 @0.5", chat)
+            d_rest = f1(f"단독 {mlog} @0.5", rest) - f1("단독 v16 @0.5", rest)
             ok = d_chat >= 0.01 and d_rest >= -0.01
             msg = (f"\n[판정] 공개 대화 P1·P2 평균 F1 차이 {d_chat:+.3f} (기준 +0.010 이상), 나머지 {len(rest)}개 글 평균 F1 차이 {d_rest:+.3f} "
                    f"(기준 −0.010 이상) -> {'통과: ext_gold3 에서 한 번 확인' if ok else '통과하지 못함'}")
             print(msg)
-            with open(os.path.join(ROOT, "eval_v19.log"), "a", encoding="utf-8") as f:
+            with open(os.path.join(ROOT, f"eval_{mlog}.log"), "a", encoding="utf-8") as f:
                 f.write(msg + "\n")
         else:
-            raise SystemExit("사용법: steps.py msg inspect|build|train|eval")
+            raise SystemExit("사용법: steps.py msg inspect|build|train|eval  (맨 끝에 real 을 붙이면 실제 한국 이름만 넣는 변형 v20)")
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":

@@ -133,9 +133,9 @@ def inspect(a):
 
 
 class Namer:
-    def __init__(self, given, full, foreign, rng):
+    def __init__(self, given, full, foreign, rng, kinds=None):
         self.given, self.full, self.foreign, self.rng = given, full, foreign, rng
-        self.kinds = [("한국 이름", 0.40), ("성+이름", 0.15), ("낯선 이름", 0.30), ("외국·예명", 0.15)]
+        self.kinds = kinds or [("한국 이름", 0.40), ("성+이름", 0.15), ("낯선 이름", 0.30), ("외국·예명", 0.15)]
         if not foreign:
             self.kinds = [k for k in self.kinds if k[0] != "외국·예명"]
         self.count = Counter()
@@ -220,7 +220,8 @@ def build(a):
     if a.pool and os.path.exists(a.pool):
         pl = json.load(open(a.pool, encoding="utf-8"))["pool"]
         foreign = pl.get("외국·예명", []) + pl.get("영문", [])
-    namer = Namer(given, full, foreign, random.Random(a.seed + 1))
+    kinds = [(k.split(":")[0], float(k.split(":")[1])) for k in a.kinds.split(",")] if a.kinds else None
+    namer = Namer(given, full, foreign, random.Random(a.seed + 1), kinds)
 
     pos, neg = [], []
     seen = {"pos": 0, "neg": 0}
@@ -339,6 +340,7 @@ def main():
     b.add_argument("--pool", default=None)
     b.add_argument("--exclude-texts", default="")
     b.add_argument("--exclude-gold", default="", help="평가 정답 세트 '이름=src|gold|all', 쉼표로")
+    b.add_argument("--kinds", default=None, help="넣을 이름 종류와 비율 (예: '한국 이름:0.7,성+이름:0.3' = 실제 한국 이름만)")
     b.add_argument("--max-pos", type=int, default=60000)
     b.add_argument("--max-neg", type=int, default=60000)
     b.add_argument("--no-klue-names", action="store_true")
