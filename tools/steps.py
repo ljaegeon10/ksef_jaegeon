@@ -1031,6 +1031,16 @@ def main():
         sets = [f"R1={D}\\ksef_clean|{D}\\gold\\gold.json|all", f"R2={D}\\ksef_clean|{D}\\gold3\\gold.json|all",
                 f"R3={D}\\ksef_clean|{D}\\gold4\\gold.json|all",
                 f"P1={D}\\ext_kakao|{D}\\ext_gold\\gold.json|all", f"P2={D}\\ext_kakao|{D}\\ext_gold2\\gold.json|all"]
+        if step == "formal":  # 최종 구성을 정형 문장·SNS·블로그에도 (논문 표용, 고르지 않음)
+            pub = D + r"\public_eval"
+            fs = [f"{t}={os.path.join(pub, k)}|{os.path.join(pub, k, 'gold.json')}|all" for k, t in
+                  (("klue", "KLUE"), ("schift", "문서"), ("townboy", "안내문"), ("nikl_sns", "SNS"), ("nikl_blog", "블로그"))
+                  if os.path.exists(os.path.join(pub, k, "gold.json"))]
+            open(os.path.join(ROOT, "eval_room_formal.log"), "w", encoding="utf-8").close()
+            run(["tools/room_lab.py", "--models", "v16=./ner_v16_distill,n11=./ner_v11_nikl", "--base", "v16", "--sets", ",".join(fs),
+                 "--pick", fs[0].split("=")[0], "--top", "1", "--show", "v16 @0.8 + 전파+걸러내기;v16 @0.5 + 전파;v16 @0.5 + 없음"],
+                "eval_room_formal")
+            return
         base = step or "v16"  # steps.py room v20 = 메신저 학습 모델을 바탕으로
         folder = {"v16": "ner_v16_distill", "v20": "ner_v20_msgreal"}[base]
         need(folder + "/config.json")
