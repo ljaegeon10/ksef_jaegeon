@@ -640,7 +640,11 @@ def main():
                 raise SystemExit(f"{log}.log 가 이미 있습니다. 한 번만 잽니다.")
             open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
             models = "n11=./ner_v11_nikl,ps=./ner_v13_ps,v14=./ner_v14_sns,v15=./ner_v15_mix,v16=./ner_v16_distill,v17=./ner_v17_names"
-            only = ["단독 v16 @0.5", "단독 v17 @0.5", "검토 ps→v14 @0.3", "평균 n11+ps+v14 @0.5", "단독 n11 @0.5"]  # 첫 줄(최종 후보 v16)이 비교 기준
+            only = ["단독 v20 @0.5", "단독 v16 @0.5", "단독 v17 @0.5", "검토 ps→v14 @0.3", "평균 n11+ps+v14 @0.5", "단독 n11 @0.5"]  # 첫 줄(v20, 메신저 판정 통과)이 비교 기준
+            if os.path.exists(os.path.join(ROOT, "ner_v20_msgreal", "config.json")):
+                models += ",v20=./ner_v20_msgreal"
+            else:
+                only = only[1:]
             pick = os.path.join(ROOT, "pick_recall.txt")  # search recall 이 미리 정한 재현율 우선 설정 (있으면)
             if os.path.exists(pick):
                 only.append(open(pick, encoding="utf-8").read().strip())
@@ -648,6 +652,13 @@ def main():
             only = list(dict.fromkeys(only))
             run(["tools/combo_search.py", "--models", models, "--sets", f"새공개대화3={D}\\ext_kakao|{g}|all",
                  "--only", ";".join(only), "--analyze", "2000", "--goal", "0.9,0.7"], log)
+            if os.path.exists(os.path.join(ROOT, "ner_v20_msgreal", "config.json")):  # v20 + 같은 후처리 + 전파 (미리 정함)
+                print("\n===== v20 + 대화 안 전파 (3, 0.5) =====", flush=True)
+                with open(os.path.join(ROOT, log + ".log"), "a", encoding="utf-8") as f:
+                    f.write("\n===== v20 + 대화 안 전파 (3, 0.5) =====\n")
+                run(["tools/eval_gold.py", "--src", D + r"\ext_kakao", "--gold", g, "--split", "all",
+                     "--ner", "v20=./ner_v20_msgreal,v16=./ner_v16_distill", "--trim", "A", "--join-space", "--propagate", "v20",
+                     "--prop-count", "3", "--prop-ratio", "0.5", "--bootstrap", "2000", "--bootstrap-ref", "v20 (sentence) + 전파"], log)
             # 최종 통합 설정 (v16 + 끝말 정리 A + 공백 묶기 + 필터 + 대화 안 전파 3회·0.5, 늘 같은 설정): 미리 정한 주 결과
             print("\n===== 최종 통합 설정: v16 + 대화 안 전파 (3, 0.5) =====", flush=True)
             with open(os.path.join(ROOT, log + ".log"), "a", encoding="utf-8") as f:
@@ -1009,12 +1020,16 @@ def main():
         sets = [f"R1={D}\\ksef_clean|{D}\\gold\\gold.json|all", f"R2={D}\\ksef_clean|{D}\\gold3\\gold.json|all",
                 f"R3={D}\\ksef_clean|{D}\\gold4\\gold.json|all",
                 f"P1={D}\\ext_kakao|{D}\\ext_gold\\gold.json|all", f"P2={D}\\ext_kakao|{D}\\ext_gold2\\gold.json|all"]
-        open(os.path.join(ROOT, "eval_room_lab.log"), "w", encoding="utf-8").close()
-        run(["tools/room_lab.py", "--models", "v16=./ner_v16_distill,n11=./ner_v11_nikl,ps=./ner_v13_ps,v14=./ner_v14_sns",
-             "--sets", ",".join(sets), "--pick", "R1,R2", "--check", "R3,P1,P2", "--top", "20"], "eval_room_lab")
+        base = step or "v16"  # steps.py room v20 = 메신저 학습 모델을 바탕으로
+        folder = {"v16": "ner_v16_distill", "v20": "ner_v20_msgreal"}[base]
+        need(folder + "/config.json")
+        log = "eval_room_lab" + ("" if base == "v16" else "_" + base)
+        open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
+        run(["tools/room_lab.py", "--models", f"{base}=./{folder},n11=./ner_v11_nikl,ps=./ner_v13_ps,v14=./ner_v14_sns", "--base", base,
+             "--sets", ",".join(sets), "--pick", "R1,R2", "--check", "R3,P1,P2", "--top", "20"], log)
     elif job == "ceiling":  # 공개 대화에서 재현율 0.9 가 '어떤 조합으로든' 가능한지 (모든 모델·낮은 기준값·합집합까지, 분석만)
         cands = [("n11", "ner_v11_nikl"), ("ps", "ner_v13_ps"), ("v14", "ner_v14_sns"), ("v15", "ner_v15_mix"),
-                 ("v16", "ner_v16_distill"), ("v17", "ner_v17_names"), ("v19", "ner_v19_msg")]
+                 ("v16", "ner_v16_distill"), ("v17", "ner_v17_names"), ("v19", "ner_v19_msg"), ("v20", "ner_v20_msgreal")]
         models = ",".join(f"{k}=./{v}" for k, v in cands if os.path.exists(os.path.join(ROOT, v, "config.json")))
         sets = [f"P1={D}\\ext_kakao|{D}\\ext_gold\\gold.json|all", f"P2={D}\\ext_kakao|{D}\\ext_gold2\\gold.json|all"]
         js = os.path.join(ROOT, "eval_ceiling.json")

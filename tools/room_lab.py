@@ -57,7 +57,8 @@ def load(spec):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--models", required=True, help="v16 은 꼭 있어야 함 (투표의 바탕 확률)")
+    ap.add_argument("--models", required=True, help="--base 모델은 꼭 있어야 함 (투표의 바탕 확률)")
+    ap.add_argument("--base", default="v16", help="줄 단위 판단과 투표의 바탕 모델 이름 (--models 안의 것)")
     ap.add_argument("--sets", required=True)
     ap.add_argument("--pick", required=True, help="고르기에 쓸 세트 이름들, 쉼표로")
     ap.add_argument("--check", default="", help="고른 구성을 한 번 잴 세트 이름들, 쉼표로")
@@ -99,24 +100,25 @@ def main():
         return [(s, e) for s, e in sp if not is_not_name(t[s:e])]
 
     # ---- 줄 단위 구성: 원문 묶음 전체의 예측 ----
+    B = a.base
     line_cfg = {}
     for th in (0.5, 0.6, 0.7, 0.8):
-        line_cfg[f"v16 @{th}"] = (1, lambda d, th=th: decode(corpora[d], probs[(d, "v16")], th, post))
+        line_cfg[f"{B} @{th}"] = (1, lambda d, th=th: decode(corpora[d], probs[(d, B)], th, post))
     if "n11" in labs:
         for th in (0.5, 0.6, 0.7):
-            line_cfg[f"평균 v16+n11 @{th}"] = (2, lambda d, th=th: decode(corpora[d], avg_probs([probs[(d, "v16")], probs[(d, "n11")]]), th, post))
+            line_cfg[f"평균 {B}+n11 @{th}"] = (2, lambda d, th=th: decode(corpora[d], avg_probs([probs[(d, B)], probs[(d, "n11")]]), th, post))
 
     def cascade(d, p_, r_, th):
         base = decode(corpora[d], probs[(d, p_)], 0.5, post)
         return [[(s, e) for s, e in sp if span_conf(*probs[(d, r_)][k], s, e) >= th] for k, sp in enumerate(base)]
-    for p_, r_, ths in (("v16", "n11", (0.1, 0.3, 0.5)), ("v16", "v14", (0.3,)), ("ps", "v14", (0.3,)), ("ps", "n11", (0.1,))):
+    for p_, r_, ths in ((B, "n11", (0.1, 0.3, 0.5)), (B, "v14", (0.3,)), ("ps", "v14", (0.3,)), ("ps", "n11", (0.1,))):
         if p_ in labs and r_ in labs:
             for th in ths:
                 line_cfg[f"검토 {p_}→{r_} @{th}"] = (2, lambda d, p_=p_, r_=r_, th=th: cascade(d, p_, r_, th))
 
     # ---- 대화 단위 구성 ----
     def vote(d, P, hi, lo):
-        corpus, pr = corpora[d], probs[(d, "v16")]
+        corpus, pr = corpora[d], probs[(d, B)]
         words = Counter(t[s:e] for t, sp in zip(corpus, P) for s, e in sp if 2 <= e - s <= 4 and HG.match(t[s]))
         occ = defaultdict(list)  # 말 -> [(줄, 시작, 끝)] (낱말 처음에 나온 자리)
         for k, t in enumerate(corpus):
@@ -172,7 +174,7 @@ def main():
     for k in order[:a.top]:
         print(f"{k:<{w}}  " + "".join(f"{res[k][s]['P']:>8.3f}/{res[k][s]['R']:.3f}/{res[k][s]['F1']:.3f}" for s in names))
     print("\n[참고] 대화 단위 판단 없이 줄 단위만 (기준값 0.5) 와 지금의 최종 설정:")
-    for k in ("v16 @0.5 + 없음", "v16 @0.5 + 전파"):
+    for k in (f"{B} @0.5 + 없음", f"{B} @0.5 + 전파"):
         print(f"{k:<{w}}  " + "".join(f"{res[k][s]['P']:>8.3f}/{res[k][s]['R']:.3f}/{res[k][s]['F1']:.3f}" for s in names))
     if ok:
         k = order[0]
