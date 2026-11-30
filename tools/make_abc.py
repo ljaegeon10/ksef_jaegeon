@@ -129,7 +129,11 @@ def recall_mode_spans(a, ner, splits, device):
     filtered = 0
     per_model = []
     for t in taggers:
-        raw = t.predict(corpus)
+        if a.thresh is not None:  # 인명 확률(B+I) 기준값으로 판단 (평가의 최종 설정과 같은 방식)
+            from combo_search import decode
+            raw = decode(corpus, t.token_probs(corpus), a.thresh, lambda line, sp: sp)
+        else:
+            raw = t.predict(corpus)
         out = []
         for line, sp in zip(corpus, raw):
             sp = trim_suffix(line, [(x, y) for x, y in sp if line[x:y].strip()], "A")
@@ -145,6 +149,11 @@ def recall_mode_spans(a, ner, splits, device):
         lst = auto_name_list(corpus, per_model[0], int(k_min), float(r_min))
         n_list = len(lst)
         names_, added = apply_name_list(corpus, names_, lst)
+    dropped = 0
+    if a.drop != "off":  # 대화 안 걸러내기: 대화에서 여러 번 나왔는데 이름으로 잡힌 비율이 낮은 말은 버림 (목록은 전파 전 결과로)
+        from pipeline.recall import drop_names, rare_name_list
+        m_seen, m_ratio = a.drop.split(":")
+        names_, dropped = drop_names(corpus, names_, rare_name_list(corpus, per_model[0], int(m_seen), float(m_ratio)))
     regex = Detector(None, name_filter=False)
     res, k = {}, 0
     for s in order:
@@ -155,8 +164,9 @@ def recall_mode_spans(a, ner, splits, device):
             rows.append(sorted([z for z in sp if not any(z[0] < e and b < z[1] for b, e, _ in reg)] + reg))
             k += 1
         res[s] = rows
-    print(f"재현율 우선 설정: NER {len(taggers)}개 합침, 채팅 필터로 거른 것 {filtered}, 대화 안 전파 목록 {n_list}개 · 더한 자리 {added}")
-    return res, {"filtered": filtered, "prop_list": n_list, "prop_added": added}
+    print(f"재현율 우선 설정: NER {len(taggers)}개 합침, 채팅 필터로 거른 것 {filtered}, 대화 안 전파 목록 {n_list}개 · 더한 자리 {added}, "
+          f"걸러낸 자리 {dropped}")
+    return res, {"filtered": filtered, "prop_list": n_list, "prop_added": added, "dropped": dropped, "thresh": a.thresh}
 
 
 def main():
@@ -188,6 +198,8 @@ def main():
                     help="재현율 우선 최종 설정 (사전 없이): --ner 결과에 끝말 정리 A 와 채팅 필터를 적용하고, --extra-ner 모델들의 결과를 "
                          "합친 뒤, 대화 전체(train+test)로 '대화 안 전파'를 한다. 정규식(전화번호·이메일 등)은 그대로 쓴다")
     ap.add_argument("--extra-ner", default="", help="--recall-mode 에서 합칠 다른 NER 폴더, 쉼표로 (예: ./ner_v2_chat)")
+    ap.add_argument("--thresh", type=float, default=None, help="--recall-mode: 인명 확률 기준값 (없으면 가장 큰 확률의 태그)")
+    ap.add_argument("--drop", default="off", help="--recall-mode: 대화 안 걸러내기 최소횟수:최대비율 (예: 5:0.3)")
     ap.add_argument("--join-space", action="store_true", help="공백으로 끊긴 이름 조각을 한 이름으로 묶는다 (평가의 최종 설정과 같게)")
     ap.add_argument("--prop", default="3:0.5", help="--recall-mode 의 대화 안 전파 기준 횟수:비율 (off 면 쓰지 않음)")
     a = ap.parse_args()
