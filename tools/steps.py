@@ -666,6 +666,16 @@ def main():
             run(["tools/eval_gold.py", "--src", D + r"\ext_kakao", "--gold", g, "--split", "all", "--ner", "v16=./ner_v16_distill",
                  "--trim", "A", "--join-space", "--propagate", "v16", "--prop-count", "3", "--prop-ratio", "0.5", "--breakdown",
                  "--bootstrap", "2000", "--bootstrap-ref", "v16 (sentence) NER + 필터"], log)
+            # 최종 구성 (v16 @0.8 + 전파 + 걸러내기)과 v20 의 같은 구성을 낱개 공개 대화 묶음에서 (room 과 같은 방식)
+            print("\n===== 최종 구성: 모델 하나 + 대화 단위 판단 =====", flush=True)
+            with open(os.path.join(ROOT, log + ".log"), "a", encoding="utf-8") as f:
+                f.write("\n===== 최종 구성: 모델 하나 + 대화 단위 판단 =====\n")
+            p3 = f"P3={D}\\ext_kakao|{g}|all"
+            for base, folder in (("v16", "ner_v16_distill"), ("v20", "ner_v20_msgreal")):
+                if os.path.exists(os.path.join(ROOT, folder, "config.json")):
+                    run(["tools/room_lab.py", "--models", f"{base}=./{folder},n11=./ner_v11_nikl,ps=./ner_v13_ps,v14=./ner_v14_sns",
+                         "--base", base, "--sets", p3, "--pick", "P3", "--check", "P3", "--top", "3",
+                         "--show", f"{base} @0.8 + 전파+걸러내기;{base} @0.5 + 전파;{base} @0.5 + 없음"], log)
             # 자동 + 애매한 줄만 사람 확인 (미리 정함: '모델 의견 다름' 과 '확률 애매(v16 하나)' 로 10% 를 볼 때의 P/R)
             print("\n===== 애매한 줄만 사람이 확인 (흉내) =====", flush=True)
             with open(os.path.join(ROOT, log + ".log"), "a", encoding="utf-8") as f:
@@ -939,8 +949,9 @@ def main():
             need("ner_v16_distill/config.json")
             if os.path.exists(out):
                 raise SystemExit(f"{out} 가 이미 있습니다. 덮어쓰지 않습니다 (지우거나 이름을 바꾼 뒤 다시).")
+            # 최종 구성: v16 @0.8 + 전파(3, 0.5) + 걸러내기(5, 0.3), 모델 하나 (room 에서 미리 정한 규칙으로 고름)
             cmd = ["tools/make_abc.py", "--src", D + r"\ksef_clean", "--ner", "./ner_v16_distill", "--recall-mode", "--prop", "3:0.5",
-                   "--join-space", "--out", out]
+                   "--thresh", "0.8", "--drop", "5:0.3", "--join-space", "--out", out]
             if os.path.exists(D + r"\ksef_v7"):
                 cmd += ["--compare-with", D + r"\ksef_v7"]  # 예전 LLM 실험 데이터와 제거 위치가 얼마나 같은지 (숫자만)
             run(cmd, "llm8_data")
