@@ -950,18 +950,22 @@ def main():
             run(["tools/messenger_ner.py", "inspect", "--src", sys.argv[3]], "msg_inspect")
         elif step == "build":  # steps.py msg build <폴더> "<이름 표시 정규식>" ["<다른 개인정보 표시 정규식>"]
             if len(sys.argv) < 5:
-                raise SystemExit('사용법: steps.py msg build <폴더> "<이름 표시>" ["<다른 표시>"]')
+                raise SystemExit('사용법: steps.py msg build <폴더> aihub   또는   steps.py msg build <폴더> "<이름 표시>" ["<다른 표시>"]')
             need("ner_v16_distill/config.json")
             texts = [os.path.join(D, "ext_kakao", "오리지널", f"{x}.jsonl") for x in ("train", "test")]
             golds = [f"{t}={D}\\{src}|{D}\\{k}\\gold.json|all" for k, src, t in
                      (("ext_gold", "ext_kakao", "P1"), ("ext_gold2", "ext_kakao", "P2"), ("ext_gold3", "ext_kakao", "P3"),
                       ("gold", "ksef_clean", "R1"), ("gold3", "ksef_clean", "R2"), ("gold4", "ksef_clean", "R3"))
                      if os.path.exists(os.path.join(D, k, "gold.json"))]
-            cmd = ["tools/messenger_ner.py", "build", "--src", sys.argv[3], "--name-tags", sys.argv[4],
+            name_tags, other_tags = sys.argv[4], (sys.argv[5] if len(sys.argv) > 5 else "")
+            if name_tags == "aihub":  # AI Hub 한국어 SNS: 이름은 #@이름#, 그 밖의 #@...# 표시(소속·주소·번호·계정·금융·전번·신원·URL·시스템·이모티콘·기타)가 든 줄은 뺀다
+                name_tags, other_tags = "#@이름#", r"#@(?!이름#)[^#\s]{1,8}#"
+            cmd = ["tools/messenger_ner.py", "build", "--src", sys.argv[3], "--name-tags", name_tags,
                    "--teacher", "./ner_v16_distill", "--pool", D + r"\names\name_pool.json",
-                   "--exclude-texts", ",".join(t for t in texts if os.path.exists(t)), "--exclude-gold", ",".join(golds), "--out", out]
-            if len(sys.argv) > 5 and sys.argv[5].strip():
-                cmd += ["--other-tags", sys.argv[5]]
+                   "--exclude-texts", ",".join(t for t in texts if os.path.exists(t)), "--exclude-gold", ",".join(golds),
+                   "--max-pos", "80000", "--max-neg", "80000", "--out", out]
+            if other_tags.strip():
+                cmd += ["--other-tags", other_tags]
             run(cmd, "msg_build")
         elif step == "train":
             need(out)

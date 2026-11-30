@@ -11,7 +11,7 @@
 
 inspect: 파일 형식(확장자, JSON 의 글 칸 이름), 줄 수, 그리고 기호처럼 보이는 표시('#@이름#', '&name1&', '[이름]' 등)를 개수와 함께 보인다.
          20번 이상 나온 표시만 보인다 (기호는 수없이 반복되지만, 개인정보는 그렇지 않으므로). 대화 내용은 내보내지 않는다.
-build:   --name-tags 의 표시(정규식, 쉼표로 여러 개) 자리에 이름을 넣는다.
+build:   --name-tags 의 표시(정규식, 여러 개는 |) 자리에 이름을 넣는다.
          - 같은 대화의 같은 표시(예: &name1&)에는 같은 이름을 넣는다.
          - 표시 바로 뒤의 조사로 받침을 정한다 ('이/을/은/과/아/이랑' -> 받침 있는 이름, '가/를/는/와/야/랑' -> 받침 없는 이름).
          - 넣는 이름: 한국 이름(성 없이), 성+이름, 이름 음절을 무작위로 이은 낯선 이름, 외국·예명 (--pool 이 있으면).
@@ -167,8 +167,8 @@ def norm(t):
 def build(a):
     import torch
     rng = random.Random(a.seed)
-    name_rx = re.compile("|".join(f"(?:{x})" for x in a.name_tags.split(",") if x.strip()))
-    other_rx = re.compile("|".join(f"(?:{x})" for x in a.other_tags.split(",") if x.strip())) if a.other_tags else None
+    name_rx = re.compile(a.name_tags)  # 정규식 하나 (여러 개는 | 로). 쉼표로 나누지 않는다: {1,8} 같은 반복 표시가 깨지므로
+    other_rx = re.compile(a.other_tags) if a.other_tags else None
 
     excl_raw, excl_tpl = set(), set()
     for p in [x for x in a.exclude_texts.split(",") if x.strip()]:
@@ -223,8 +223,23 @@ def build(a):
     namer = Namer(given, full, foreign, random.Random(a.seed + 1))
 
     pos, neg = [], []
+    seen = {"pos": 0, "neg": 0}
+    rs = random.Random(a.seed + 2)
+
+    def keep(lst, kind, item, cap):
+        """저수지 뽑기: 줄이 수천만 개여도 cap 개만 메모리에 두고, 모든 줄이 같은 확률로 뽑히게 한다."""
+        seen[kind] += 1
+        if len(lst) < cap:
+            lst.append(item)
+        else:
+            j = rs.randrange(seen[kind])
+            if j < cap:
+                lst[j] = item
+
     st = Counter()
-    for f in files_of(a.src):
+    nf = len(files_of(a.src))
+    for fi, f in enumerate(files_of(a.src)):
+        print(f"  파일 {fi + 1}/{nf} 읽는 중", flush=True)
         for doc, ts in docs_of(f, a.key):
             mp = {}
             for i, t in enumerate(ts):
@@ -240,29 +255,31 @@ def build(a):
                     st["평가 줄과 같아 뺌"] += 1
                     continue
                 if not name_rx.search(t):
-                    neg.append((doc, i, t, []))
+                    keep(neg, "neg", (doc, i, t, []), a.max_neg)
                     continue
                 out, spans, last = "", [], 0
                 for m in name_rx.finditer(t):
                     after = t[m.end():m.end() + 3]
                     want = True if after.startswith(FIN) else False if after.startswith(NOFIN) else None
-                    nm = mp.get(m.group())
+                    # 번호가 붙은 표시(&name1&)만 대화 안에서 같은 사람으로 본다. '#@이름#' 처럼 번호가 없으면 매번 새 이름.
+                    indexed = bool(re.search(r"\d", m.group()))
+                    nm = mp.get(m.group()) if indexed else None
                     ok = nm is not None and (want is None or not re.match(r"[가-힣]", nm[-1]) or has_final(nm[-1]) == want)
                     if not ok:
-                        nm = mp.get((m.group(), want)) or namer.pick(want)
-                        mp.setdefault(m.group(), nm)
-                        mp[(m.group(), want)] = nm
+                        nm = (mp.get((m.group(), want)) if indexed else None) or namer.pick(want)
+                        if indexed:
+                            mp.setdefault(m.group(), nm)
+                            mp[(m.group(), want)] = nm
                     out += t[last:m.start()]
                     spans.append((len(out), len(out) + len(nm)))
                     out += nm
                     last = m.end()
                 out += t[last:]
                 st["이름 표시"] += len(spans)
-                pos.append((doc, i, out, spans))
-    rng.shuffle(pos)
-    rng.shuffle(neg)
-    pos, neg = pos[:a.max_pos], neg[:a.max_neg]
+                keep(pos, "pos", (doc, i, out, spans), a.max_pos)
     rows = pos + neg
+    st["이름 든 줄(전체)"] = seen["pos"]
+    st["이름 없는 줄(전체)"] = seen["neg"]
 
     # 기호로 가려지지 않은 이름(연예인 등): 확인 모델이 아주 확신할 때만 이름으로 (나머지는 이름 아님)
     teacher_add = 0
@@ -296,7 +313,8 @@ def build(a):
                         tags[k] = "B-PS" if first else "I-PS"
                         first = False
             f.write(json.dumps({"tokens": list(t), "ner_tags": tags, "doc": doc, "i": i}, ensure_ascii=False) + "\n")
-    info = {"읽은 줄": st["줄"], "이름 표시 수": st["이름 표시"],
+    info = {"읽은 줄": st["줄"], "이름 표시 수 (넣은 이름 수)": st["이름 표시"], "이름 든 줄(전체)": st["이름 든 줄(전체)"],
+            "이름 없는 줄(전체)": st["이름 없는 줄(전체)"],
             "다른 개인정보 표시라 뺀 줄": st["다른 개인정보 표시라 뺌"], "평가 줄과 같아 뺀 줄": st["평가 줄과 같아 뺌"],
             "저장: 이름 든 줄": len(pos), "저장: 이름 없는 줄": len(neg), "확인 모델이 더한 이름": teacher_add,
             "넣은 이름 종류": dict(namer.count)}
@@ -314,8 +332,8 @@ def main():
     b = sub.add_parser("build")
     b.add_argument("--src", required=True)
     b.add_argument("--key", default=None)
-    b.add_argument("--name-tags", required=True, help="이름 표시 정규식, 쉼표로 (예: '#@이름#' 또는 '&name\\d*&')")
-    b.add_argument("--other-tags", default="", help="다른 개인정보 표시 정규식, 쉼표로: 그 줄은 뺀다")
+    b.add_argument("--name-tags", required=True, help="이름 표시 정규식 하나, 여러 개는 | 로 (예: '#@이름#' 또는 '&name\\d*&')")
+    b.add_argument("--other-tags", default="", help="다른 개인정보 표시 정규식 하나 (여러 개는 |): 그 줄은 뺀다")
     b.add_argument("--teacher", default=None, help="가려지지 않은 이름을 표시할 확인 모델 (예: ./ner_v16_distill)")
     b.add_argument("--teacher-conf", type=float, default=0.9)
     b.add_argument("--pool", default=None)
