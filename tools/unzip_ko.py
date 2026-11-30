@@ -2,6 +2,7 @@
 """AI Hub 에서 받은 압축 파일을 풀어 준다 (조각 파일 합치기 + 한글 파일 이름 깨짐 고치기). 파일 이름과 크기만 출력.
 
   python tools/unzip_ko.py --find "%USERPROFILE%\\Downloads" --name TL1 --out C:\\ksef_data\\messenger\\aihub_online
+  python tools/unzip_ko.py --zip "<압축 파일 경로>" --out ...   (이름에 [ ] 가 든 파일은 경로를 그대로 준다)
 
   1. --find 폴더(하위 폴더 포함)에서 '<이름>.zip' 또는 '<이름>.zip.part0, part1, ...' 을 찾는다.
   2. 조각이면 번호 순서대로 이어 붙여 <out>/_합친_<이름>.zip 을 만든다 (원래 파일은 건드리지 않음).
@@ -46,14 +47,28 @@ def extract(zp, out):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--find", required=True)
-    ap.add_argument("--name", required=True, help="파일 이름 앞부분 (예: TL1)")
+    ap.add_argument("--find", default=None)
+    ap.add_argument("--name", default=None, help="파일 이름 앞부분 (예: TL1)")
+    ap.add_argument("--zip", default=None, help="압축 파일 경로를 그대로 (여러 개는 | 로 구분). 이름에 [ ] 가 있어도 됨")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
-    root = os.path.expandvars(os.path.expanduser(a.find))
-    whole = glob.glob(os.path.join(root, "**", f"{a.name}.zip"), recursive=True)
-    parts = glob.glob(os.path.join(root, "**", f"{a.name}.zip.part*"), recursive=True)
     os.makedirs(a.out, exist_ok=True)
+    if a.zip:
+        total = 0
+        for zp in [os.path.expandvars(x.strip()) for x in a.zip.split("|") if x.strip()]:
+            if not os.path.isfile(zp):
+                raise SystemExit(f"파일이 없습니다: {zp}")
+            print(f"압축 파일: {os.path.basename(zp)}  {os.path.getsize(zp) / 2**20:.1f} MB")
+            sub = os.path.join(a.out, os.path.splitext(os.path.basename(zp))[0])  # 압축마다 따로 (같은 이름 파일이 덮어쓰이지 않게)
+            total += extract(zp, sub)
+        print(f"풀었습니다: 파일 {total}개 -> {a.out}")
+        return report(a.out)
+    if not (a.find and a.name):
+        raise SystemExit("--zip 또는 --find 와 --name 을 주세요")
+    root = os.path.expandvars(os.path.expanduser(a.find))
+    pat = glob.escape(a.name)  # 이름 속 [ ] 를 글자 그대로
+    whole = glob.glob(os.path.join(glob.escape(root), "**", f"{pat}.zip"), recursive=True)
+    parts = glob.glob(os.path.join(glob.escape(root), "**", f"{pat}.zip.part*"), recursive=True)
     if parts:
         parts.sort(key=lambda p: int(re.search(r"part(\d+)$", p).group(1)) if re.search(r"part(\d+)$", p) else 0)
         print("조각 파일:")
@@ -74,12 +89,16 @@ def main():
         raise SystemExit("파일 크기가 0 입니다 (합치기 실패)")
     n = extract(zp, a.out)
     print(f"풀었습니다: 파일 {n}개 -> {a.out}")
-    inner = [p for p in glob.glob(os.path.join(a.out, "**", "*.zip"), recursive=True) if not os.path.basename(p).startswith("_합친_")]
+    report(a.out)
+
+
+def report(out):
+    inner = [p for p in glob.glob(os.path.join(glob.escape(out), "**", "*.zip"), recursive=True) if not os.path.basename(p).startswith("_합친_")]
     for p in inner:
         m = extract(p, os.path.splitext(p)[0])
         print(f"  안의 압축 {os.path.basename(p)}: 파일 {m}개")
     exts = {}
-    for _, _, fs in os.walk(a.out):
+    for _, _, fs in os.walk(out):
         for f in fs:
             e = f.rsplit(".", 1)[-1].lower() if "." in f else "(없음)"
             exts[e] = exts.get(e, 0) + 1
