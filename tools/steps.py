@@ -1012,6 +1012,22 @@ def main():
         open(os.path.join(ROOT, "eval_room_lab.log"), "w", encoding="utf-8").close()
         run(["tools/room_lab.py", "--models", "v16=./ner_v16_distill,n11=./ner_v11_nikl,ps=./ner_v13_ps,v14=./ner_v14_sns",
              "--sets", ",".join(sets), "--pick", "R1,R2", "--check", "R3,P1,P2", "--top", "20"], "eval_room_lab")
+    elif job == "ceiling":  # 공개 대화에서 재현율 0.9 가 '어떤 조합으로든' 가능한지 (모든 모델·낮은 기준값·합집합까지, 분석만)
+        cands = [("n11", "ner_v11_nikl"), ("ps", "ner_v13_ps"), ("v14", "ner_v14_sns"), ("v15", "ner_v15_mix"),
+                 ("v16", "ner_v16_distill"), ("v17", "ner_v17_names"), ("v19", "ner_v19_msg")]
+        models = ",".join(f"{k}=./{v}" for k, v in cands if os.path.exists(os.path.join(ROOT, v, "config.json")))
+        sets = [f"P1={D}\\ext_kakao|{D}\\ext_gold\\gold.json|all", f"P2={D}\\ext_kakao|{D}\\ext_gold2\\gold.json|all"]
+        js = os.path.join(ROOT, "eval_ceiling.json")
+        open(os.path.join(ROOT, "eval_ceiling.log"), "w", encoding="utf-8").close()
+        run(["tools/combo_search.py", "--models", models, "--sets", ",".join(sets), "--goal", "0.9,0.7", "--top", "5", "--out", js],
+            "eval_ceiling", show=False)
+        for st in ("P2", "P1"):
+            print(f"\n===== {st}: 재현율 0.9 이상인 조합을 정밀도 순으로 (없으면 가장 가까운 것) =====", flush=True)
+            run(["tools/combo_query.py", "--json", js, "--sets", st, "--min-r", "0.9", "--min-p", "0", "--rank", f"{st}:P", "--top", "8"],
+                "eval_ceiling")
+            print(f"--- {st}: 재현율 순 (재현율의 끝) ---", flush=True)
+            run(["tools/combo_query.py", "--json", js, "--sets", st, "--min-r", "0", "--min-p", "0", "--rank", f"{st}:R", "--top", "5"],
+                "eval_ceiling")
     elif job == "lexicon":  # 대화방과 상관없는 이름 목록(공개 말뭉치)으로 재현율 보강
         lex = D + r"\names\names_generic.json"
         if step == "build":
