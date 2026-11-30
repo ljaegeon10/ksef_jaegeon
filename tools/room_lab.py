@@ -65,6 +65,8 @@ def main():
     ap.add_argument("--min-p", type=float, default=0.80)
     ap.add_argument("--min-r", type=float, default=0.90)
     ap.add_argument("--top", type=int, default=15)
+    ap.add_argument("--show", default="", help="표에 꼭 보일 구성 이름들, 세미콜론으로")
+    ap.add_argument("--out", default=None, help="모든 구성의 결과를 저장할 json (나중에 다시 재지 않고 꺼내 보기)")
     ap.add_argument("--device", default=None)
     a = ap.parse_args()
 
@@ -176,6 +178,27 @@ def main():
     print("\n[참고] 대화 단위 판단 없이 줄 단위만 (기준값 0.5) 와 지금의 최종 설정:")
     for k in (f"{B} @0.5 + 없음", f"{B} @0.5 + 전파"):
         print(f"{k:<{w}}  " + "".join(f"{res[k][s]['P']:>8.3f}/{res[k][s]['R']:.3f}/{res[k][s]['F1']:.3f}" for s in names))
+    want = [x.strip() for x in a.show.split(";") if x.strip()]
+    if want:
+        print("\n[보여 달라고 한 구성]")
+        for k in want:
+            if k in res:
+                print(f"{k:<{w}}  " + "".join(f"{res[k][s]['P']:>8.3f}/{res[k][s]['R']:.3f}/{res[k][s]['F1']:.3f}" for s in names))
+            else:
+                print(f"{k:<{w}}  (없는 구성 이름)")
+    one = [k for k in ok if nmod[k] == 1]  # 모델 하나 조건 (미리 정한 두 번째 규칙: 목표를 넘는 모델 하나짜리 중 F1 최솟값 최고)
+    print(f"\n[모델 하나로 목표를 넘는 구성] {len(one)}개")
+    for k in sorted(one, key=lambda k: min(res[k][s]["F1"] for s in pick_s), reverse=True)[:8]:
+        print(f"{k:<{w}}  " + "".join(f"{res[k][s]['P']:>8.3f}/{res[k][s]['R']:.3f}/{res[k][s]['F1']:.3f}" for s in names))
+    if one:
+        k1 = max(one, key=lambda k: min(res[k][s]["F1"] for s in pick_s))
+        print(f"[모델 하나 조건으로 고른 구성] {k1}")
+        for s in check_s:
+            r = res[k1][s]
+            hit = r["P"] >= a.min_p and r["R"] >= a.min_r
+            print(f"  확인 {s}: P {r['P']:.3f} / R {r['R']:.3f} / F1 {r['F1']:.3f}  -> {'목표 달성' if hit else '목표 미달'}")
+    if a.out:
+        json.dump({"sets": names, "models": nmod, "results": res}, open(a.out, "w", encoding="utf-8"), ensure_ascii=False)
     if ok:
         k = order[0]
         print(f"\n[고른 구성] {k}")

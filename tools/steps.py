@@ -1025,8 +1025,10 @@ def main():
         need(folder + "/config.json")
         log = "eval_room_lab" + ("" if base == "v16" else "_" + base)
         open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
+        show = ";".join(f"{base} @{th} + {m}" for th in (0.6, 0.7, 0.8) for m in ("전파", "전파+걸러내기", "투표 0.5/0.0"))
         run(["tools/room_lab.py", "--models", f"{base}=./{folder},n11=./ner_v11_nikl,ps=./ner_v13_ps,v14=./ner_v14_sns", "--base", base,
-             "--sets", ",".join(sets), "--pick", "R1,R2", "--check", "R3,P1,P2", "--top", "20"], log)
+             "--sets", ",".join(sets), "--pick", "R1,R2", "--check", "R3,P1,P2", "--top", "20", "--show", show,
+             "--out", os.path.join(ROOT, log + ".json")], log)
     elif job == "ceiling":  # 공개 대화에서 재현율 0.9 가 '어떤 조합으로든' 가능한지 (모든 모델·낮은 기준값·합집합까지, 분석만)
         cands = [("n11", "ner_v11_nikl"), ("ps", "ner_v13_ps"), ("v14", "ner_v14_sns"), ("v15", "ner_v15_mix"),
                  ("v16", "ner_v16_distill"), ("v17", "ner_v17_names"), ("v19", "ner_v19_msg"), ("v20", "ner_v20_msgreal")]
