@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""모든 비교를 최종 구성으로 다시 잰다 (숫자만 출력, 이름·글은 내보내지 않음).
+
+  python tools/final_compare.py --ours v16=./ner_v16_distill,n11=./ner_v11_nikl,v20=./ner_v20_msgreal ^
+      --hub e5=Prakani-Harness/korean-pii-e5-base,... --sets "R1=src|gold|all,...,P1=...,P2=...,P3=..." ^
+      --nikl-sub C:\\ksef_data\\extra_ner\\nikl2020_sub.jsonl --bootstrap 2000 --out final_compare.json
+
+최종 구성 (room_lab 의 'v16 @0.8 + 전파+걸러내기' 와 똑같이 만든다):
+  줄 단위   인명 확률(B+I) ≥ 0.8 -> 끝말 정리 A -> 공백 든 이름 묶기 -> 채팅 낱말 거르기
+  대화 단위 전파(3번 이상, 절반 이상 이름으로 잡힌 말을 놓친 자리에) -> 걸러내기(5번 이상 나왔는데 이름으로 잡힌 비율 0.3 미만)
+  대화 단위 판단의 바탕(대화 전체)은 각 세트의 원문 파일 전체(train + test)다.
+비교하는 행 (세트마다)
+  우리 모델  --ours 의 모든 모델에 최종 구성을 똑같이 적용 (첫 모델 = 비교 기준 = 논문의 M8 최종 구성)
+  공개 모델  같은 후처리만 한 것 / 같은 후처리 + 같은 대화 단위 판단(전파+걸러내기)을 붙인 것
+  -> 기준과의 F1 차이를 짝지은 부트스트랩 95% 구간으로 낸다.
+--nikl-sub 가 있으면 기준 행의 재현율을 '말뭉치에 사람 이름으로 2번 이상 나온 이름 / 아닌 이름' 으로 나눠 센다 (놓친 이름 분석).
+"""
+import argparse
+import json
+import os
+import sys
+from collections import Counter
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from combo_search import decode  # noqa: E402
+from err_cats import bootstrap  # noqa: E402
+from eval_gold import HubTagger, score, strip  # noqa: E402
+from pipeline.name_filter import is_not_name  # noqa: E402
+from pipeline.recall import apply_name_list, auto_name_list, drop_names, rare_name_list, trim_suffix  # noqa: E402
+from room_lab import load  # noqa: E402
+
+
+def post(t, sp):
+    sp = [z for z in (strip(t, s, e) for s, e in sp) if z]
+    sp = trim_suffix(t, sp, "A")
+    return [(s, e) for s, e in sp if not is_not_name(t[s:e])]
+
+
+def room(corpus, P, prop, drop):
+    """대화 단위 판단: 전파 -> 걸러내기. 두 목록 모두 대화 단위 판단 전의 예측 P 로 만든다 (room_lab 과 같음)."""
+    out = apply_name_list(corpus, P, auto_name_list(corpus, P, prop[0], prop[1]))[0]
+    return drop_names(corpus, out, rare_name_list(corpus, P, drop[0], drop[1]))[0]
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--ours", required=True, help="이름=폴더 를 쉼표로. 첫 모델이 비교 기준")
+    ap.add_argument("--hub", default="", help="공개 모델 이름=허브id 를 쉼표로")
+    ap.add_argument("--sets", required=True)
+    ap.add_argument("--thresh", type=float, default=0.8)
+    ap.add_argument("--prop", default="3:0.5")
+    ap.add_argument("--drop", default="5:0.3")
+    ap.add_argument("--nikl-sub", default=None)
+    ap.add_argument("--min-count", type=int, default=2)
+    ap.add_argument("--bootstrap", type=int, default=2000)
+    ap.add_argument("--out", default=None)
+    ap.add_argument("--device", default=None)
+    a = ap.parse_args()
+    prop = (int(a.prop.split(":")[0]), float(a.prop.split(":")[1]))
+    drop = (int(a.drop.split(":")[0]), float(a.drop.split(":")[1]))
+
+    import torch
+    import pipeline.ner as N
+    from pipeline.ner import HFTagger, split_spec
+    N.JOIN_SPACE = True
+    device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
+    sets = [load(x) for x in a.sets.split(",")]
+    corpora = {}
+    for _, d, corpus, _, _ in sets:
+        corpora.setdefault(d, corpus)
+    print(f"세트 {len(sets)}개, 원문 묶음 {len(corpora)}개 ({', '.join(str(len(c)) + '줄' for c in corpora.values())})", flush=True)
+    print(f"최종 구성: 기준값 {a.thresh}, 전파 {prop}, 걸러내기 {drop}, 끝말 정리 A, 공백 묶기, 채팅 낱말 거르기", flush=True)
+
+    preds = {}  # 행 이름 -> {원문 묶음: 줄마다 구간}
+    ours = [x.split("=", 1) for x in a.ours.split(",") if x]
+    for lab, path in ours:
+        path, person = split_spec(path)
+        if not os.path.exists(os.path.join(path, "config.json")):
+            print(f"(없음, 건너뜀: {lab} {path})", flush=True)
+            continue
+        tg = HFTagger({"person_labels": person, "max_len": 256}, device)
+        tg.load(path)
+        key = f"{lab} 최종 구성"
+        preds[key] = {}
+        with torch.inference_mode():
+            for d, corpus in corpora.items():
+                P = decode(corpus, tg.token_probs(corpus), a.thresh, post)
+                preds[key][d] = room(corpus, P, prop, drop)
+        del tg
+        if device.startswith("cuda"):
+            torch.cuda.empty_cache()
+        print(f"계산: {key}", flush=True)
+    ref = next(iter(preds))
+    for item in [x for x in a.hub.split(",") if x]:
+        lab, repo = item.split("=", 1)
+        repo, _, plabs = repo.partition(":")
+        hub = HubTagger(repo, device, plabs.split("+") if plabs else None)
+        k1, k2 = f"{lab} (공개)", f"{lab} (공개) + 대화 단위 판단"
+        preds[k1], preds[k2] = {}, {}
+        for d, corpus in corpora.items():
+            P = [post(t, sp) for t, sp in zip(corpus, hub.predict(corpus))]
+            preds[k1][d] = P
+            preds[k2][d] = room(corpus, P, prop, drop)
+        del hub
+        if device.startswith("cuda"):
+            torch.cuda.empty_cache()
+        print(f"계산: {k1}", flush=True)
+
+    lex = None
+    if a.nikl_sub:
+        from distill_data import entities
+        lex = Counter()
+        for line in open(a.nikl_sub, encoding="utf-8"):
+            if '"B-P' not in line:
+                continue
+            r = json.loads(line)
+            t, en = entities(r["tokens"], r["ner_tags"])
+            for s, e, k in en:
+                if k in ("PS", "PER"):
+                    lex["".join(t[s:e].split())] += 1
+
+    out = {}
+    keys = list(preds)
+    w = max(len(k) for k in keys)
+    for name, d, corpus, idx, G in sets:
+        L = [corpus[i] for i in idx]
+        P = {k: [preds[k][d][i] for i in idx] for k in keys}
+        res = {k: score(G, P[k]) for k in keys}
+        ci, diff = bootstrap(G, P, a.bootstrap) if a.bootstrap else ({}, {})
+        print(f"\n===== {name}: 줄 {len(L)}개, 정답 이름 {sum(map(len, G))}개 =====")
+        print(f"  {'행':<{w}}       P      R     F1   기준('{ref}')과의 F1 차이 [95% 구간]  더 높을 확률")
+        for k in keys:
+            r = res[k]
+            tail = ""
+            if k in diff:
+                dd, lo, hi, win = diff[k]
+                tail = f"   {dd:+.3f} [{lo:+.3f}, {hi:+.3f}]  {win:.2f}"
+            print(f"  {k:<{w}}  {r['P']:.3f}  {r['R']:.3f}  {r['F1']:.3f}{tail}")
+        out[name] = {k: dict(res[k], diff=list(diff[k]) if k in diff else None) for k in keys}
+        if lex is not None:
+            print(f"  [재현율을 말뭉치 이름 여부로 나눔] 말뭉치에 사람 이름으로 {a.min_count}번 이상 = 있음")
+            for k in keys:
+                if "(공개)" in k:
+                    continue
+                c = Counter()
+                for t, g, p in zip(L, G, P[k]):
+                    p = set(map(tuple, p))
+                    for s, e in map(tuple, g):
+                        grp = "있음" if lex["".join(t[s:e].split())] >= a.min_count else "없음"
+                        c[grp, "정답"] += 1
+                        c[grp, "맞힘"] += (s, e) in p
+                cells = "  ".join(f"{grp} {c[grp, '맞힘']}/{c[grp, '정답']} = {c[grp, '맞힘'] / max(1, c[grp, '정답']):.3f}"
+                                  for grp in ("있음", "없음"))
+                print(f"    {k:<{w}}  {cells}")
+                out[name][k]["by_corpus"] = {f"{g_}_{x}": c[g_, x] for g_ in ("있음", "없음") for x in ("정답", "맞힘")}
+    if a.out:
+        json.dump(out, open(a.out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        print(f"\n저장: {a.out}")
+
+
+if __name__ == "__main__":
+    main()

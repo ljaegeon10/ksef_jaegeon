@@ -1050,6 +1050,22 @@ def main():
         run(["tools/room_lab.py", "--models", f"{base}=./{folder},n11=./ner_v11_nikl,ps=./ner_v13_ps,v14=./ner_v14_sns", "--base", base,
              "--sets", ",".join(sets), "--pick", "R1,R2", "--check", "R3,P1,P2", "--top", "20", "--show", show,
              "--out", os.path.join(ROOT, log + ".json")], log)
+    elif job == "fcompare":  # 모든 비교를 최종 구성(v16 @0.8 + 전파 + 걸러내기)으로: 공개 모델·메신저 모델·M5, 놓친 이름 분석 (고르지 않음)
+        need("ner_v16_distill/config.json")
+        hub = ("sk=seungkukim/korean-pii-masking,vm=vmaca123/korean-pii-ner-v3,"
+               "leo=Leo97/KoELECTRA-small-v3-modu-ner,e5=Prakani-Harness/korean-pii-e5-base")
+        sets = [f"R1={D}\\ksef_clean|{D}\\gold\\gold.json|all", f"R2={D}\\ksef_clean|{D}\\gold3\\gold.json|all",
+                f"R3={D}\\ksef_clean|{D}\\gold4\\gold.json|all",
+                f"P1={D}\\ext_kakao|{D}\\ext_gold\\gold.json|all", f"P2={D}\\ext_kakao|{D}\\ext_gold2\\gold.json|all",
+                f"P3={D}\\ext_kakao|{D}\\ext_gold3\\gold.json|all"]
+        sets = [x for x in sets if os.path.exists(x.split("|")[1])]
+        ours = "v16=./ner_v16_distill,n11=./ner_v11_nikl,v20=./ner_v20_msgreal"
+        cmd = ["tools/final_compare.py", "--ours", ours, "--hub", hub, "--sets", ",".join(sets), "--bootstrap", "2000",
+               "--out", os.path.join(ROOT, "eval_final_compare.json")]
+        if os.path.exists(EX + r"\nikl2020_sub.jsonl"):
+            cmd += ["--nikl-sub", EX + r"\nikl2020_sub.jsonl"]
+        open(os.path.join(ROOT, "eval_final_compare.log"), "w", encoding="utf-8").close()
+        run(cmd, "eval_final_compare")
     elif job == "ceiling":  # 공개 대화에서 재현율 0.9 가 '어떤 조합으로든' 가능한지 (모든 모델·낮은 기준값·합집합까지, 분석만)
         cands = [("n11", "ner_v11_nikl"), ("ps", "ner_v13_ps"), ("v14", "ner_v14_sns"), ("v15", "ner_v15_mix"),
                  ("v16", "ner_v16_distill"), ("v17", "ner_v17_names"), ("v19", "ner_v19_msg"), ("v20", "ner_v20_msgreal")]
