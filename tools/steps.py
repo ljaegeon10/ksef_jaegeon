@@ -1050,6 +1050,14 @@ def main():
         run(["tools/room_lab.py", "--models", f"{base}=./{folder},n11=./ner_v11_nikl,ps=./ner_v13_ps,v14=./ner_v14_sns", "--base", base,
              "--sets", ",".join(sets), "--pick", "R1,R2", "--check", "R3,P1,P2", "--top", "20", "--show", show,
              "--out", os.path.join(ROOT, log + ".json")], log)
+    elif job == "bench":  # 작은 기기와 같은 방법(합성 채팅 줄)으로 이 PC 의 CPU 속도·메모리 (GPU 안 씀, 표 6 용)
+        need("ner_v16_distill/config.json")
+        os.environ["CUDA_VISIBLE_DEVICES"] = ""
+        os.makedirs(os.path.join(ROOT, "results"), exist_ok=True)
+        open(os.path.join(ROOT, "eval_bench_pc.log"), "w", encoding="utf-8").close()
+        for q in ("fp32", "int8"):
+            run(["tools/pi_bench.py", "--model", "./ner_v16_distill", "--only", q,
+                 "--out", os.path.join(ROOT, "results", f"pc_cpu_{q}.json")], "eval_bench_pc")
     elif job == "fcompare":  # 모든 비교를 최종 구성(v16 @0.8 + 전파 + 걸러내기)으로: 공개 모델·메신저 모델·M5, 놓친 이름 분석 (고르지 않음)
         need("ner_v16_distill/config.json")
         hub = ("sk=seungkukim/korean-pii-masking,vm=vmaca123/korean-pii-ner-v3,"
