@@ -13,7 +13,6 @@ import argparse
 import json
 import os
 import platform
-import resource
 import statistics
 import sys
 import time
@@ -52,7 +51,18 @@ def synth_with_gold(n, seed=0):
 
 
 def rss_mb():
-    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024  # 리눅스: KB
+    """최대 상주 메모리(MB). 리눅스·맥은 resource, 윈도는 psutil(있으면)의 최대 작업 집합."""
+    try:
+        import resource
+        r = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return r / 1024 / (1024 if sys.platform == "darwin" else 1)  # 리눅스: KB, 맥: 바이트
+    except ImportError:
+        try:
+            import psutil
+            m = psutil.Process().memory_info()
+            return getattr(m, "peak_wset", m.rss) / 2**20
+        except ImportError:
+            return float("nan")
 
 
 def run(model, data, quantize, threads, n_single):
@@ -101,8 +111,15 @@ def main():
         info["전체 메모리(GB)"] = round(int(mem) / 2**20, 1)
     except OSError:
         pass
+    info["CPU 이름"] = platform.processor() or ""
+    try:
+        info["CPU 이름"] = [l.split(":", 1)[1].strip() for l in open("/proc/cpuinfo") if l.startswith(("model name", "Model"))][0]
+    except (OSError, IndexError):
+        pass
     print(json.dumps(info, ensure_ascii=False, indent=1), flush=True)
     data = synth_with_gold(a.n, seed=7)
+    info["합성 줄 평균 글자 수"] = round(sum(len(t) for t, _ in data) / len(data), 1)
+    print(f"합성 줄 {len(data)}개, 평균 {info['합성 줄 평균 글자 수']}글자", flush=True)
     res, preds = {}, {}
     for name, q in (("기본(fp32)", False), ("8비트 양자화", True)):
         if (a.only == "fp32" and q) or (a.only == "int8" and not q):
