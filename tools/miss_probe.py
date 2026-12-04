@@ -9,6 +9,9 @@
   [2] 모델 확률              이름의 모든 토큰 중 가장 낮은 인명 확률 (기준을 낮추면 잡히는지)
   [3] 전파가 왜 안 됐나      대화 전체에 몇 번 나오는지, 모델이 그중 몇 번을 이름으로 잡았는지
   [4] 이름의 꼴              길이, 성+이름, 뒤에 붙은 말 (err_cats 와 같은 기준)
+  [8] 경계가 어긋난 이름   예측이 정답보다 긴지(이름을 모두 덮음) 짧은지(일부가 드러남), 붙거나 빠진 글자의 종류 (낱말 종류만 셈)
+  [9] 비식별화 기준 재현율  정확 일치가 아니어도 이름의 모든 글자가 가려지면 유출되지 않는다. 그 비율과, 가린 구간 중 정답과
+                          겹치는 비율(겹침 정밀도)을 함께 낸다.
   [5] 참여자 이름인가        (--speakers) 대화 내보내기 파일의 '보낸 사람' 이름 또는 그 이름에서 성을 뗀 것과 같은지
 미리 재 보는 두 방법 (둘 다 학습 없음, 사람 검수 없음)
   [6] 참여자 이름 씨앗   (--speakers) 보낸 사람 이름(+성 뗀 이름)을 전파 목록에 처음부터 넣는다.
@@ -32,7 +35,7 @@ from collections import Counter
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from combo_search import decode  # noqa: E402
-from err_cats import NS, ORDER, count as kind_count  # noqa: E402
+from err_cats import HONOR, JOSA, NS, ORDER, count as kind_count  # noqa: E402
 from eval_gold import strip  # noqa: E402
 from make_abc import read  # noqa: E402
 from pipeline.name_filter import is_not_name  # noqa: E402
@@ -113,6 +116,43 @@ def seed_forms(senders):
             elif len(w) == 2 and all(c in NS for c in w):
                 shaped.add(w)
     return shaped, every
+
+
+def after_kind(x):
+    """정답 뒤에 더 붙어 잡힌 글자 x 의 종류."""
+    x = x.lstrip()
+    if x[:1] in ("아", "야"):
+        return "뒤에 아·야가 붙음"
+    if x[:1] == "이" and (x[1:2] == "" or x[1:2] in "가는랑한도만와의나야"):
+        return "뒤에 이+조사가 붙음"
+    if x.startswith(HONOR):
+        return "뒤에 호칭이 붙음"
+    if x.startswith(JOSA):
+        return "뒤에 조사가 붙음"
+    return "뒤에 다른 한글이 붙음" if _hg(x[:1]) else "뒤에 한글 아닌 글자가 붙음"
+
+
+def boundary_kind(t, s, e, pred, gold):
+    """경계가 어긋난 정답 (s, e) -> (종류, 이름 글자가 모두 가려졌는가)."""
+    ov = [(x, y) for x, y in pred if x < e and s < y]
+    covered = all(t[c].isspace() or any(x <= c < y for x, y in pred) for c in range(s, e))
+    if len(ov) >= 2:
+        return "여러 조각으로 나뉘어 잡힘", covered
+    x, y = ov[0]
+    if x <= s and y >= e:
+        if any((a, b) != (s, e) and a < y and x < b for a, b in gold):
+            return "옆의 다른 이름과 하나로 묶임", covered
+        if x < s and y > e:
+            return "앞뒤에 모두 글자가 붙음", covered
+        return (after_kind(t[e:y]) if y > e else "앞에 글자가 붙음"), covered
+    if x >= s and y <= e:
+        core = t[s:e]
+        if len(core) == 3 and core[0] in KOREAN_SURNAMES and (x, y) == (s + 1, e):
+            return "성이 빠짐 (이름만 잡음)", covered
+        if x == s:
+            return "뒤 글자가 빠짐", covered
+        return ("앞 글자가 빠짐" if y == e else "가운데만 잡음"), covered
+    return "한쪽은 길고 한쪽은 짧음", covered
 
 
 def room(corpus, P, prop, drop, seeds=frozenset(), protect=False):
@@ -252,6 +292,7 @@ def main():
         # 놓친 이름마다: 빠진 단계, 모델 확률, 전파가 안 된 까닭, 참여자 이름 여부
         stage, bucket, whyprop, spk = Counter(), Counter(), Counter(), Counter()
         missed = []
+        bkind = Counter()
         for i, t, g in zip(idx, L, G):
             p3, p2 = set(map(tuple, C["P3"][i])), set(map(tuple, C["P2"][i]))
             offs, pr = C["probs"][i]
@@ -271,6 +312,8 @@ def main():
                     bucket[next(lab for lo, lab in BUCKETS if pmin >= lo)] += 1
                 stage[st] += 1
                 missed.append((t, s, e))
+                if st.startswith("경계"):
+                    bkind[boundary_kind(t, s, e, p3, set(map(tuple, g)))] += 1
         uniq = {t[s:e] for t, s, e in missed}
         c_all = Counter()
         for t in corpus:
@@ -310,7 +353,25 @@ def main():
         for k in ORDER:
             if fn.get(k) and k in allg:
                 print(f"    {k:<28} {fn[k]:>4} / {allg[k]:<4} = {fn[k] / allg[k]:.2f}")
-        res = {"최종": base, "빠진 단계": dict(stage), "모델 확률": dict(bucket), "전파 안 된 까닭": dict(whyprop),
+        print("  [8] 경계가 어긋난 이름 (종류 / 이름 글자가 모두 가려졌는가)")
+        for (k, cv), n in sorted(bkind.items(), key=lambda z: -z[1]):
+            print(f"    {k:<30} {'모두 가려짐' if cv else '일부 드러남':<8} {n:>4}")
+        cov_g = cov_p = n_p = 0
+        for t, g, p in zip(L, G, fin):
+            p = list(map(tuple, p))
+            for s, e in map(tuple, g):
+                cov_g += all(t[c].isspace() or any(x <= c < y for x, y in p) for c in range(s, e))
+            n_p += len(p)
+            cov_p += sum(any(a < y and x < b for a, b in map(tuple, g)) for x, y in p)
+        cov = {"정확 일치 재현율": base["R"], "비식별화 기준 재현율": cov_g / max(1, base["정답"]),
+               "정확 일치 정밀도": base["P"], "겹침 정밀도": cov_p / max(1, n_p),
+               "모두 가려진 이름": cov_g, "정답 이름": base["정답"]}
+        print("  [9] 비식별화 기준 (이름의 모든 글자가 가려지면 맞힘)")
+        print(f"    재현율  정확 일치 {cov['정확 일치 재현율']:.3f} -> 모두 가려짐 {cov['비식별화 기준 재현율']:.3f} "
+              f"({cov_g}/{base['정답']})")
+        print(f"    정밀도  정확 일치 {cov['정확 일치 정밀도']:.3f} -> 정답과 겹침 {cov['겹침 정밀도']:.3f}")
+        res = {"최종": base, "경계": {f"{k} / {'모두 가려짐' if c else '일부 드러남'}": n for (k, c), n in bkind.items()},
+               "비식별화 기준": cov, "빠진 단계": dict(stage), "모델 확률": dict(bucket), "전파 안 된 까닭": dict(whyprop),
                "꼴": {k: [fn[k], allg[k]] for k in ORDER if fn.get(k) and k in allg}}
 
         if a.speakers and name in spk_sets:
