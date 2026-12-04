@@ -155,6 +155,25 @@ def boundary_kind(t, s, e, pred, gold):
     return "한쪽은 길고 한쪽은 짧음", covered
 
 
+def cover(L, G, fin, base):
+    """비식별화 기준: 이름의 모든 글자가 가려진 정답 비율, 가린 구간 중 정답과 겹치는 비율. 출력도 한다."""
+    cov_g = cov_p = n_p = 0
+    for t, g, p in zip(L, G, fin):
+        p = list(map(tuple, p))
+        for s, e in map(tuple, g):
+            cov_g += all(t[c].isspace() or any(x <= c < y for x, y in p) for c in range(s, e))
+        n_p += len(p)
+        cov_p += sum(any(a < y and x < b for a, b in map(tuple, g)) for x, y in p)
+    cov = {"정확 일치 재현율": base["R"], "비식별화 기준 재현율": cov_g / max(1, base["정답"]),
+           "정확 일치 정밀도": base["P"], "겹침 정밀도": cov_p / max(1, n_p),
+           "모두 가려진 이름": cov_g, "정답 이름": base["정답"]}
+    print("  [9] 비식별화 기준 (이름의 모든 글자가 가려지면 맞힘)")
+    print(f"    재현율  정확 일치 {cov['정확 일치 재현율']:.3f} -> 모두 가려짐 {cov['비식별화 기준 재현율']:.3f} "
+          f"({cov_g}/{base['정답']})")
+    print(f"    정밀도  정확 일치 {cov['정확 일치 정밀도']:.3f} -> 정답과 겹침 {cov['겹침 정밀도']:.3f}")
+    return cov
+
+
 def room(corpus, P, prop, drop, seeds=frozenset(), protect=False):
     names = auto_name_list(corpus, P, prop[0], prop[1]) | set(seeds)
     out = apply_name_list(corpus, P, names)[0]
@@ -243,6 +262,8 @@ def main():
     ap.add_argument("--ctx-sets", default="", help="줄 순서가 원래 대화 순서인 세트 이름들, 쉼표로")
     ap.add_argument("--ctx", default="2,5", help="문맥으로 넣을 앞 발화 수들")
     ap.add_argument("--out", default=None)
+    ap.add_argument("--cover-only", action="store_true",
+                    help="[9] 비식별화 기준만 낸다 (확인용 세트에 쓸 때: 놓친 이름을 들여다보지 않음)")
     ap.add_argument("--device", default=None)
     a = ap.parse_args()
     prop = (int(a.prop.split(":")[0]), float(a.prop.split(":")[1]))
@@ -288,6 +309,9 @@ def main():
         print(f"\n===== {name}: 줄 {len(L)}개, 정답 이름 {base['정답']}개 =====")
         print(f"  최종 구성  P {base['P']:.3f}  R {base['R']:.3f}  F1 {base['F1']:.3f}   맞힘 {base['맞힘']}  놓침 {base['정답'] - base['맞힘']}  "
               f"헛잡음 {base['헛잡음']}")
+        if a.cover_only:
+            out[name] = {"최종": base, "비식별화 기준": cover(L, G, fin, base)}
+            continue
 
         # 놓친 이름마다: 빠진 단계, 모델 확률, 전파가 안 된 까닭, 참여자 이름 여부
         stage, bucket, whyprop, spk = Counter(), Counter(), Counter(), Counter()
@@ -356,20 +380,7 @@ def main():
         print("  [8] 경계가 어긋난 이름 (종류 / 이름 글자가 모두 가려졌는가)")
         for (k, cv), n in sorted(bkind.items(), key=lambda z: -z[1]):
             print(f"    {k:<30} {'모두 가려짐' if cv else '일부 드러남':<8} {n:>4}")
-        cov_g = cov_p = n_p = 0
-        for t, g, p in zip(L, G, fin):
-            p = list(map(tuple, p))
-            for s, e in map(tuple, g):
-                cov_g += all(t[c].isspace() or any(x <= c < y for x, y in p) for c in range(s, e))
-            n_p += len(p)
-            cov_p += sum(any(a < y and x < b for a, b in map(tuple, g)) for x, y in p)
-        cov = {"정확 일치 재현율": base["R"], "비식별화 기준 재현율": cov_g / max(1, base["정답"]),
-               "정확 일치 정밀도": base["P"], "겹침 정밀도": cov_p / max(1, n_p),
-               "모두 가려진 이름": cov_g, "정답 이름": base["정답"]}
-        print("  [9] 비식별화 기준 (이름의 모든 글자가 가려지면 맞힘)")
-        print(f"    재현율  정확 일치 {cov['정확 일치 재현율']:.3f} -> 모두 가려짐 {cov['비식별화 기준 재현율']:.3f} "
-              f"({cov_g}/{base['정답']})")
-        print(f"    정밀도  정확 일치 {cov['정확 일치 정밀도']:.3f} -> 정답과 겹침 {cov['겹침 정밀도']:.3f}")
+        cov = cover(L, G, fin, base)
         res = {"최종": base, "경계": {f"{k} / {'모두 가려짐' if c else '일부 드러남'}": n for (k, c), n in bkind.items()},
                "비식별화 기준": cov, "빠진 단계": dict(stage), "모델 확률": dict(bucket), "전파 안 된 까닭": dict(whyprop),
                "꼴": {k: [fn[k], allg[k]] for k in ORDER if fn.get(k) and k in allg}}

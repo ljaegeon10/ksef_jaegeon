@@ -1087,6 +1087,16 @@ def main():
             cmd += ["--speakers", step]
         open(os.path.join(ROOT, "eval_miss_probe.log"), "w", encoding="utf-8").close()
         run(cmd, "eval_miss_probe")
+    elif job == "cover":  # 비식별화 기준 재현율(이름의 모든 글자가 가려진 비율): 최종 구성 그대로, 여섯 세트 (지표만 더 냄, 고르지 않음)
+        need("ner_v16_distill/config.json")
+        sets = [f"R1={D}\\ksef_clean|{D}\\gold\\gold.json|all", f"R2={D}\\ksef_clean|{D}\\gold3\\gold.json|all",
+                f"R3={D}\\ksef_clean|{D}\\gold4\\gold.json|all",
+                f"P1={D}\\ext_kakao|{D}\\ext_gold\\gold.json|all", f"P2={D}\\ext_kakao|{D}\\ext_gold2\\gold.json|all",
+                f"P3={D}\\ext_kakao|{D}\\ext_gold3\\gold.json|all"]
+        sets = [x for x in sets if os.path.exists(x.split("|")[1])]
+        open(os.path.join(ROOT, "eval_cover.log"), "w", encoding="utf-8").close()
+        run(["tools/miss_probe.py", "--model", "./ner_v16_distill", "--sets", ",".join(sets), "--cover-only",
+             "--out", os.path.join(ROOT, "eval_cover.json")], "eval_cover")
     elif job == "ceiling":  # 공개 대화에서 재현율 0.9 가 '어떤 조합으로든' 가능한지 (모든 모델·낮은 기준값·합집합까지, 분석만)
         cands = [("n11", "ner_v11_nikl"), ("ps", "ner_v13_ps"), ("v14", "ner_v14_sns"), ("v15", "ner_v15_mix"),
                  ("v16", "ner_v16_distill"), ("v17", "ner_v17_names"), ("v19", "ner_v19_msg"), ("v20", "ner_v20_msgreal")]
