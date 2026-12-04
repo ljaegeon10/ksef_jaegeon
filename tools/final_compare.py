@@ -13,6 +13,8 @@
   우리 모델  --ours 의 모든 모델에 최종 구성을 똑같이 적용 (첫 모델 = 비교 기준 = 논문의 M8 최종 구성)
   공개 모델  같은 후처리만 한 것 / 같은 후처리 + 같은 대화 단위 판단(전파+걸러내기)을 붙인 것
   -> 기준과의 F1 차이를 짝지은 부트스트랩 95% 구간으로 낸다.
+--avg "T=ps+v14+v20" --pool ps=폴더,v14=폴더,v20=폴더 --avg-thresh 0.7 을 주면 여러 모델의 토큰별 인명 확률을 평균한 결합도
+  같은 후처리로 잰다: '(발화 단위)' = 후처리까지만, '+ 대화 단위 판단' = 같은 전파·걸러내기를 붙인 것.
 --nikl-sub 가 있으면 기준 행의 재현율을 '말뭉치에 사람 이름으로 2번 이상 나온 이름 / 아닌 이름' 으로 나눠 센다 (놓친 이름 분석).
 """
 import argparse
@@ -23,7 +25,7 @@ from collections import Counter
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from combo_search import decode  # noqa: E402
+from combo_search import avg_probs, decode  # noqa: E402
 from err_cats import bootstrap  # noqa: E402
 from eval_gold import HubTagger, score, strip  # noqa: E402
 from pipeline.name_filter import is_not_name  # noqa: E402
@@ -47,6 +49,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ours", required=True, help="이름=폴더 를 쉼표로. 첫 모델이 비교 기준")
     ap.add_argument("--hub", default="", help="공개 모델 이름=허브id 를 쉼표로")
+    ap.add_argument("--avg", default="", help="확률 평균 결합: 행이름=모델+모델+... 을 쉼표로 (모델 이름은 --pool 의 것)")
+    ap.add_argument("--pool", default="", help="--avg 에 쓰는 모델 이름=폴더 를 쉼표로")
+    ap.add_argument("--avg-thresh", type=float, default=0.5)
     ap.add_argument("--sets", required=True)
     ap.add_argument("--thresh", type=float, default=0.8)
     ap.add_argument("--prop", default="3:0.5")
@@ -92,6 +97,30 @@ def main():
             torch.cuda.empty_cache()
         print(f"계산: {key}", flush=True)
     ref = next(iter(preds))
+    pool = dict(x.split("=", 1) for x in a.pool.split(",") if x)
+    for item in [x for x in a.avg.split(",") if x]:
+        lab, members = item.split("=", 1)
+        per = {d: [] for d in corpora}
+        for m in members.split("+"):
+            path, person = split_spec(pool[m])
+            if not os.path.exists(os.path.join(path, "config.json")):
+                raise SystemExit(f"결합 {lab} 의 모델 {m} ({path}) 이 없습니다")
+            tg = HFTagger({"person_labels": person, "max_len": 256}, device)
+            tg.load(path)
+            with torch.inference_mode():
+                for d, corpus in corpora.items():
+                    per[d].append(tg.token_probs(corpus))
+            del tg
+            if device.startswith("cuda"):
+                torch.cuda.empty_cache()
+        k1, k2 = f"{lab} 평균 @{a.avg_thresh} (발화 단위)", f"{lab} 평균 @{a.avg_thresh} + 대화 단위 판단"
+        preds[k1], preds[k2] = {}, {}
+        for d, corpus in corpora.items():
+            P = decode(corpus, avg_probs(per[d]), a.avg_thresh, post)
+            preds[k1][d] = P
+            preds[k2][d] = room(corpus, P, prop, drop)
+        del per
+        print(f"계산: {k1} ({members})", flush=True)
     for item in [x for x in a.hub.split(",") if x]:
         lab, repo = item.split("=", 1)
         repo, _, plabs = repo.partition(":")
