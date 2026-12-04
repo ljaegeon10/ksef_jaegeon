@@ -1097,6 +1097,26 @@ def main():
         open(os.path.join(ROOT, "eval_cover.log"), "w", encoding="utf-8").close()
         run(["tools/miss_probe.py", "--model", "./ner_v16_distill", "--sets", ",".join(sets), "--cover-only",
              "--out", os.path.join(ROOT, "eval_cover.json")], "eval_cover")
+    elif job == "pubrecall":  # 공개 대화 재현율 확보: 개발용 P1 에서 미리 정한 규칙으로 고른 결합을 최종 구성과 같은 처리로 잰다
+        # 고른 규칙 (P1 만 보고 정함): 저장된 3,779가지 결합 중 P1 재현율 0.92 이상에서 정밀도가 가장 높은 것 (같으면 모델 수가 적은 것)
+        #   -> 평균 ps+v14+v20 @0.7. 기준값·전파·걸러내기는 더 조정하지 않는다.
+        # 진행 조건 (결과를 보기 전에 정함): (1) R1·R2 에서 P >= 0.8, R >= 0.9 유지
+        #   (2) P1·P2 모두에서 '+ 대화 단위 판단' 행의 재현율이 v16 최종 구성보다 0.03 이상 높고 정밀도 하락은 0.05 이내
+        # P2 는 진행 여부만 정하는 데 쓴다 (고르기에 쓰지 않음). P3·R3 는 여기서 재지 않고 마지막 확인에 한 번만 쓴다.
+        pool = "ps=./ner_v13_ps,v14=./ner_v14_sns,v20=./ner_v20_msgreal"
+        if step == "check":
+            for m in ("ner_v16_distill", "ner_v13_ps", "ner_v14_sns", "ner_v20_msgreal"):
+                need(m + "/config.json")
+            sets = [f"R1={D}\\ksef_clean|{D}\\gold\\gold.json|all", f"R2={D}\\ksef_clean|{D}\\gold3\\gold.json|all",
+                    f"P1={D}\\ext_kakao|{D}\\ext_gold\\gold.json|all", f"P2={D}\\ext_kakao|{D}\\ext_gold2\\gold.json|all"]
+            for x in sets:
+                need(x.split("|")[1])
+            open(os.path.join(ROOT, "eval_pubrecall_check.log"), "w", encoding="utf-8").close()
+            run(["tools/final_compare.py", "--ours", "v16=./ner_v16_distill", "--avg", "T=ps+v14+v20", "--pool", pool,
+                 "--avg-thresh", "0.7", "--sets", ",".join(sets), "--bootstrap", "2000",
+                 "--out", os.path.join(ROOT, "eval_pubrecall_check.json")], "eval_pubrecall_check")
+        else:
+            raise SystemExit("사용법: steps.py pubrecall check")
     elif job == "ceiling":  # 공개 대화에서 재현율 0.9 가 '어떤 조합으로든' 가능한지 (모든 모델·낮은 기준값·합집합까지, 분석만)
         cands = [("n11", "ner_v11_nikl"), ("ps", "ner_v13_ps"), ("v14", "ner_v14_sns"), ("v15", "ner_v15_mix"),
                  ("v16", "ner_v16_distill"), ("v17", "ner_v17_names"), ("v19", "ner_v19_msg"), ("v20", "ner_v20_msgreal")]
