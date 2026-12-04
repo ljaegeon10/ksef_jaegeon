@@ -12,6 +12,8 @@
   [8] 경계가 어긋난 이름   예측이 정답보다 긴지(이름을 모두 덮음) 짧은지(일부가 드러남), 붙거나 빠진 글자의 종류 (낱말 종류만 셈)
   [9] 비식별화 기준 재현율  정확 일치가 아니어도 이름의 모든 글자가 가려지면 유출되지 않는다. 그 비율과, 가린 구간 중 정답과
                           겹치는 비율(겹침 정밀도)을 함께 낸다.
+  [10] 이름 목록에 있는가   (--lexicon) 놓친 이름이 공개 말뭉치에서 만든 이름 목록(make_generic_names.py)에 있는지, 그리고
+                          목록 이름이 나온 자리 중 실제로 이름인 비율 (목록만 믿으면 얼마나 헛잡는지)
   [5] 참여자 이름인가        (--speakers) 대화 내보내기 파일의 '보낸 사람' 이름 또는 그 이름에서 성을 뗀 것과 같은지
 미리 재 보는 두 방법 (둘 다 학습 없음, 사람 검수 없음)
   [6] 참여자 이름 씨앗   (--speakers) 보낸 사람 이름(+성 뗀 이름)을 전파 목록에 처음부터 넣는다.
@@ -20,6 +22,10 @@
   [7] 앞 발화 문맥       (--ctx-sets, 줄 순서가 원래 대화 순서인 세트만) 앞의 K 개 발화를 함께 넣고 지금 발화의 토큰만 읽는다.
                           '이어 붙임' = 한 문장처럼 띄어 붙임 / '쌍 입력' = [앞 발화들] [SEP] [지금 발화].
                           train 과 test 의 경계는 넘지 않는다. 모델을 다시 학습하지 않은 값이라 '적어도 이만큼'으로 읽는다.
+  [11] 이름 목록 더하기   (--lexicon) 목록 이름이 낱말 처음에 나오고 뒤가 자연스러운(끝·조사·호칭·한글 아닌 글자) 자리를
+                          발화 단위 결과에 더한 뒤 대화 단위 판단을 그대로 한다. '성 + 목록의 2글자 이름'도 3글자 자리로 본다.
+                          '확률 th 이상' = 그 자리의 모델 인명 확률(토큰 평균)이 th 이상일 때만 (0 = 목록만 믿음).
+                          '경계 맞추기' = 모델이 잡은 구간이 목록 자리 안에 들어 있으면 목록 자리로 늘린다 (줄이지는 않음).
 주의: 고르기에 쓰는 개발용 세트(R1, R2, P1)에만 쓴다. 확인용 세트(R3, P2, P3)에는 쓰지 않는다 (들여다보면 확인용이 아니게 됨).
 --speakers: 카카오톡 내보내기 파일(.txt/.csv)이나 그것이 든 폴더, 이름을 한 줄에 하나씩 적은 파일, 또는 이름 목록 json.
   여러 개는 세미콜론으로. 읽은 이름은 화면·로그·json 어디에도 남기지 않고 수만 센다.
@@ -36,7 +42,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from combo_search import decode  # noqa: E402
 from err_cats import HONOR, JOSA, NS, ORDER, count as kind_count  # noqa: E402
-from eval_gold import strip  # noqa: E402
+from eval_gold import span_conf, strip  # noqa: E402
 from make_abc import read  # noqa: E402
 from pipeline.name_filter import is_not_name  # noqa: E402
 from pipeline.pii import KOREAN_SURNAMES  # noqa: E402
@@ -174,6 +180,58 @@ def cover(L, G, fin, base):
     return cov
 
 
+def lex_hits(t, lex, natural=True):
+    """이름 목록의 이름이 나온 자리: 낱말 처음에서만 (낱말 하나에 하나), 긴 것 먼저. 성 + 목록의 2글자 이름도 3글자 자리로 본다.
+    natural: 뒤에 다른 한글이 이어 붙은 자리는 뺀다 (끝·조사·호칭·아/야·한글 아닌 글자만 허용)."""
+    out = []
+    for i in range(len(t)):
+        if not _hg(t[i]) or (i and _hg(t[i - 1])):
+            continue
+        a, b = t[i:i + 3], t[i:i + 2]
+        if len(a) == 3 and (a in lex or (a[0] in KOREAN_SURNAMES and a[1:] in lex)):
+            j = i + 3
+        elif len(b) == 2 and b in lex:
+            j = i + 2
+        else:
+            continue
+        if natural:
+            k = j
+            while k < len(t) and _hg(t[k]):
+                k += 1
+            if after_kind(t[j:k]) == "뒤에 다른 한글이 붙음":
+                continue
+        out.append((i, j))
+    return out
+
+
+def lex_snap(sp, hits):
+    """잡은 구간이 목록 자리 안에 들어 있으면 목록 자리로 늘린다."""
+    out = []
+    for x, y in sp:
+        h = next(((i, j) for i, j in hits if i <= x and y <= j), None)
+        out.append(h or (x, y))
+    return sorted(set(out))
+
+
+def lex_add(t, sp, hits, offs, pr, th):
+    """아직 안 잡힌 목록 자리 중 모델 인명 확률이 th 이상인 곳을 더한다 (채팅 낱말 거르기는 그대로)."""
+    add = [(i, j) for i, j in hits if not any(i < e and s < j for s, e in sp) and not is_not_name(t[i:j])
+           and (th <= 0 or span_conf(offs, pr, i, j) >= th)]
+    return sorted(list(sp) + add)
+
+
+def lex_where(w, lex):
+    w = "".join(w.split())
+    if w in lex:
+        return "목록에 그대로 있음"
+    if len(w) == 3 and w[0] in KOREAN_SURNAMES and w[1:] in lex:
+        return "성을 떼면 목록에 있음"
+    return "목록에 없음 (한글 2~3글자)" if 2 <= len(w) <= 3 and all(map(_hg, w)) else "목록에 없음 (4글자 이상·영문 등 그 밖의 꼴)"
+
+
+LEX_ORDER = ["목록에 그대로 있음", "성을 떼면 목록에 있음", "목록에 없음 (한글 2~3글자)", "목록에 없음 (4글자 이상·영문 등 그 밖의 꼴)"]
+
+
 def room(corpus, P, prop, drop, seeds=frozenset(), protect=False):
     names = auto_name_list(corpus, P, prop[0], prop[1]) | set(seeds)
     out = apply_name_list(corpus, P, names)[0]
@@ -264,6 +322,9 @@ def main():
     ap.add_argument("--out", default=None)
     ap.add_argument("--cover-only", action="store_true",
                     help="[9] 비식별화 기준만 낸다 (확인용 세트에 쓸 때: 놓친 이름을 들여다보지 않음)")
+    ap.add_argument("--lexicon", default=None, help="이름 목록 json (make_generic_names.py). 이름은 출력하지 않고 수만 센다")
+    ap.add_argument("--lexicon-thresh", default="0,0.05,0.1,0.2,0.3,0.5", help="목록 자리를 더할 모델 확률 기준들 (0 = 목록만 믿음)")
+    ap.add_argument("--lexicon-only", action="store_true", help="[1]~[9] 표는 건너뛰고 [10]·[11] 만 낸다")
     ap.add_argument("--device", default=None)
     a = ap.parse_args()
     prop = (int(a.prop.split(":")[0]), float(a.prop.split(":")[1]))
@@ -287,6 +348,12 @@ def main():
         if not senders:
             print("  (보낸 사람 이름을 하나도 읽지 못했습니다. 파일 형식을 확인하세요)")
 
+    lex = set()
+    if a.lexicon:
+        lex = set(json.load(open(a.lexicon, encoding="utf-8"))["names"])
+        print(f"이름 목록 {len(lex)}개 (2글자 {sum(len(x) == 2 for x in lex)}, 3글자 {sum(len(x) == 3 for x in lex)})", flush=True)
+    lex_th = [float(x) for x in a.lexicon_thresh.split(",") if x]
+
     path, person = split_spec(a.model)
     tg = HFTagger({"person_labels": person, "max_len": 256}, device)
     tg.load(path)
@@ -301,7 +368,7 @@ def main():
             fp = os.path.join(d, "train.jsonl")
             cache[d] = dict(probs=probs, P1=P1, P2=P2, P3=P3, c_pred=Counter(t[s:e] for t, sp in zip(corpus, P1) for s, e in sp),
                             auto=auto_name_list(corpus, P1, prop[0], prop[1]),
-                            n_train=len(read(fp)) if os.path.exists(fp) else 0, ctx={})
+                            n_train=len(read(fp)) if os.path.exists(fp) else 0, ctx={}, lex={})
         C = cache[d]
         L = [corpus[i] for i in idx]
         fin = [C["P3"][i] for i in idx]
@@ -315,7 +382,7 @@ def main():
 
         # 놓친 이름마다: 빠진 단계, 모델 확률, 전파가 안 된 까닭, 참여자 이름 여부
         stage, bucket, whyprop, spk = Counter(), Counter(), Counter(), Counter()
-        missed = []
+        missed, mstage = [], []
         bkind = Counter()
         for i, t, g in zip(idx, L, G):
             p3, p2 = set(map(tuple, C["P3"][i])), set(map(tuple, C["P2"][i]))
@@ -336,6 +403,7 @@ def main():
                     bucket[next(lab for lo, lab in BUCKETS if pmin >= lo)] += 1
                 stage[st] += 1
                 missed.append((t, s, e))
+                mstage.append(st)
                 if st.startswith("경계"):
                     bkind[boundary_kind(t, s, e, p3, set(map(tuple, g)))] += 1
         uniq = {t[s:e] for t, s, e in missed}
@@ -369,21 +437,71 @@ def main():
             whyprop[why] += 1
             core = "".join(w.split())
             spk["이름 꼴 씨앗과 같음" if core in shaped else "그 밖의 보낸 사람 이름과 같음" if core in every else "참여자 이름 아님"] += 1
-        table("[1] 놓친 이름이 빠진 단계", stage)
-        table("[2] 완전히 놓친 이름의 모델 확률 (이름의 토큰 중 가장 낮은 값)", bucket, [lab for _, lab in BUCKETS])
-        table("[3] 놓친 이름에 전파가 안 된 까닭", whyprop)
         fn, _, allg = kind_count(L, G, fin)
-        print("  [4] 놓친 이름의 꼴 (놓친 수 / 그 꼴의 정답 수 = 놓친 비율)")
-        for k in ORDER:
-            if fn.get(k) and k in allg:
-                print(f"    {k:<28} {fn[k]:>4} / {allg[k]:<4} = {fn[k] / allg[k]:.2f}")
-        print("  [8] 경계가 어긋난 이름 (종류 / 이름 글자가 모두 가려졌는가)")
-        for (k, cv), n in sorted(bkind.items(), key=lambda z: -z[1]):
-            print(f"    {k:<30} {'모두 가려짐' if cv else '일부 드러남':<8} {n:>4}")
-        cov = cover(L, G, fin, base)
+        if a.lexicon_only:
+            cov = None
+        else:
+            table("[1] 놓친 이름이 빠진 단계", stage)
+            table("[2] 완전히 놓친 이름의 모델 확률 (이름의 토큰 중 가장 낮은 값)", bucket, [lab for _, lab in BUCKETS])
+            table("[3] 놓친 이름에 전파가 안 된 까닭", whyprop)
+            print("  [4] 놓친 이름의 꼴 (놓친 수 / 그 꼴의 정답 수 = 놓친 비율)")
+            for k in ORDER:
+                if fn.get(k) and k in allg:
+                    print(f"    {k:<28} {fn[k]:>4} / {allg[k]:<4} = {fn[k] / allg[k]:.2f}")
+            print("  [8] 경계가 어긋난 이름 (종류 / 이름 글자가 모두 가려졌는가)")
+            for (k, cv), n in sorted(bkind.items(), key=lambda z: -z[1]):
+                print(f"    {k:<30} {'모두 가려짐' if cv else '일부 드러남':<8} {n:>4}")
+            cov = cover(L, G, fin, base)
         res = {"최종": base, "경계": {f"{k} / {'모두 가려짐' if c else '일부 드러남'}": n for (k, c), n in bkind.items()},
                "비식별화 기준": cov, "빠진 단계": dict(stage), "모델 확률": dict(bucket), "전파 안 된 까닭": dict(whyprop),
                "꼴": {k: [fn[k], allg[k]] for k in ORDER if fn.get(k) and k in allg}}
+
+        if lex:
+            in_m, in_g, by_stage = Counter(), Counter(), Counter()
+            for (t, s, e), st in zip(missed, mstage):
+                k = lex_where(t[s:e], lex)
+                in_m[k] += 1
+                by_stage[(st.split(" (")[0], k.startswith("목록에 없음"))] += 1
+            H = Counter()
+            for t, g in zip(L, G):
+                g = set(map(tuple, g))
+                for s, e in g:
+                    in_g[lex_where(t[s:e], lex)] += 1
+                loose, nat = lex_hits(t, lex, False), set(lex_hits(t, lex))
+                H["자리"] += len(loose)
+                for h in loose:
+                    if h in nat:
+                        H["뒤가 자연스러운 자리"] += 1
+                        H["정답과 같음"] += h in g
+                        H["정답과 겹침"] += h not in g and any(h[0] < y and x < h[1] for x, y in g)
+            print("  [10] 이름 목록에 있는가 (놓친 수 / 정답 수)")
+            for k in LEX_ORDER:
+                if in_g[k]:
+                    print(f"    {k:<40} {in_m[k]:>4} / {in_g[k]:<4}")
+            print("    빠진 단계별 (목록에 있음 / 없음)")
+            for st in sorted({k for k, _ in by_stage}):
+                print(f"      {st:<28} {by_stage[(st, False)]:>4} / {by_stage[(st, True)]:<4}")
+            nn = H["뒤가 자연스러운 자리"]
+            print(f"    목록 이름이 나온 자리 {H['자리']}곳, 그중 뒤가 자연스러운 자리 {nn}곳: 정답과 같음 {H['정답과 같음']} "
+                  f"({H['정답과 같음'] / max(1, nn):.0%}), 정답과 겹침 {H['정답과 겹침']}, 이름 아님 {nn - H['정답과 같음'] - H['정답과 겹침']}")
+            if not C["lex"]:
+                hits = [lex_hits(t, lex) for t in corpus]
+                for snap in (False, True):
+                    P0 = [lex_snap(sp, h) for sp, h in zip(C["P1"], hits)] if snap else C["P1"]
+                    for th in ([None] if snap else []) + lex_th:
+                        Pn = P0 if th is None else [lex_add(t, sp, h, offs, pr, th)
+                                                    for t, sp, h, (offs, pr) in zip(corpus, P0, hits, C["probs"])]
+                        lab = ("경계 맞추기" if snap else "") + (" + " if snap and th is not None else "") + \
+                              ("" if th is None else "목록만 믿고 더하기" if th <= 0 else f"목록 더하기 (확률 {th:.2f} 이상)")
+                        C["lex"][lab] = room(corpus, Pn, prop, drop)[1]
+            rows = {"최종 구성 (기준)": base}
+            for lab, new in C["lex"].items():
+                rows[lab] = tally(G, fin, [new[i] for i in idx])
+            print("  [11] 이름 목록을 더하면 (다시 학습하지 않음, 대화 단위 판단은 그대로)")
+            show(rows, max(len(k) for k in rows))
+            res["목록"] = {"놓친 수": dict(in_m), "정답 수": dict(in_g), "자리": dict(H),
+                         "빠진 단계별": {f"{k} / {'없음' if no else '있음'}": n for (k, no), n in by_stage.items()}}
+            res["목록 더하기"] = rows
 
         if a.speakers and name in spk_sets:
             n_g = Counter()

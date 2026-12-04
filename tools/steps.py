@@ -1087,6 +1087,21 @@ def main():
             cmd += ["--speakers", step]
         open(os.path.join(ROOT, "eval_miss_probe.log"), "w", encoding="utf-8").close()
         run(cmd, "eval_miss_probe")
+    elif job == "lexprobe":  # 이름 목록(공개 말뭉치에서 만든 6천여 개)을 최종 구성에 더하면 재현율이 오르는지 (개발용 세트만, 학습 없음)
+        # 고르는 규칙 (결과를 보기 전에 정함): 13가지 구성 중 R1·R2·P1 모두에서 재현율이 최종 구성보다 낮지 않고 정밀도 하락이 0.03 이내인 것
+        #   가운데 세 세트 평균 재현율이 가장 높은 것 (같으면 평균 F1, 그래도 같으면 확률 기준이 높은 것).
+        # 진행 조건: 고른 구성의 P1 재현율이 0.02 이상 오르고 세 세트 평균 F1 이 최종 구성 이상. 아니면 이름 목록은 쓰지 않는다.
+        # 확인용 세트(R3·P2·P3)는 여기서 재지 않는다.
+        lex = D + r"\names\names_generic.json"
+        need("ner_v16_distill/config.json")
+        need(lex)
+        sets = [f"R1={D}\\ksef_clean|{D}\\gold\\gold.json|all", f"R2={D}\\ksef_clean|{D}\\gold3\\gold.json|all",
+                f"P1={D}\\ext_kakao|{D}\\ext_gold\\gold.json|all"]
+        for x in sets:
+            need(x.split("|")[1])
+        open(os.path.join(ROOT, "eval_lex_probe.log"), "w", encoding="utf-8").close()
+        run(["tools/miss_probe.py", "--model", "./ner_v16_distill", "--sets", ",".join(sets), "--lexicon", lex, "--lexicon-only",
+             "--out", os.path.join(ROOT, "eval_lex_probe.json")], "eval_lex_probe")
     elif job == "cover":  # 비식별화 기준 재현율(이름의 모든 글자가 가려진 비율): 최종 구성 그대로, 여섯 세트 (지표만 더 냄, 고르지 않음)
         need("ner_v16_distill/config.json")
         sets = [f"R1={D}\\ksef_clean|{D}\\gold\\gold.json|all", f"R2={D}\\ksef_clean|{D}\\gold3\\gold.json|all",
