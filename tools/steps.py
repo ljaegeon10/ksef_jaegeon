@@ -1102,6 +1102,11 @@ def main():
         open(os.path.join(ROOT, "eval_lex_probe.log"), "w", encoding="utf-8").close()
         run(["tools/miss_probe.py", "--model", "./ner_v16_distill", "--sets", ",".join(sets), "--lexicon", lex, "--lexicon-only",
              "--out", os.path.join(ROOT, "eval_lex_probe.json")], "eval_lex_probe")
+    elif job == "regexcheck":  # 정규표현식(전화번호·이메일·주민번호)이 연구 대화방에서 찾는 개수: 처음 규칙과 넓힌 규칙 (개수만, 모델 불필요)
+        # 넓힌 규칙(유선 전화 포함)으로 바꿔도 대화방의 탐지 수가 같으면, 언어 모델 실험에 쓴 비식별화 데이터는 그대로다.
+        need(D + r"\ksef_clean")
+        open(os.path.join(ROOT, "eval_regex.log"), "w", encoding="utf-8").close()
+        run(["tools/regex_eval.py", "--chat", D + r"\ksef_clean", "--pseudo"], "eval_regex")
     elif job == "cover":  # 비식별화 기준 재현율(이름의 모든 글자가 가려진 비율): 최종 구성 그대로, 여섯 세트 (지표만 더 냄, 고르지 않음)
         need("ner_v16_distill/config.json")
         sets = [f"R1={D}\\ksef_clean|{D}\\gold\\gold.json|all", f"R2={D}\\ksef_clean|{D}\\gold3\\gold.json|all",

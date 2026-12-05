@@ -23,13 +23,17 @@ def has_final(ch):
 
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 RRN_RE = re.compile(r"(?<!\d)\d{6}-?[1-4]\d{6}(?!\d)")
-PHONE_RE = re.compile(r"(?<!\d)01[016789][-. ]?\d{3,4}[-. ]?\d{4}(?!\d)")
+# 전화번호. 휴대전화(01X)는 구분자가 없어도 잡고, 유선·인터넷 전화(02, 031~064, 070, 050X, 080)는 구분자(-, ., 공백)가 있을 때만 잡는다
+# (구분자 없는 9~10자리 숫자는 전화번호가 아닌 경우가 많다). PHONE_RE_V1 은 휴대전화만 잡던 처음 규칙: 언어 모델 검증 실험의 데이터는 이 규칙으로 만들었다.
+PHONE_RE_V1 = re.compile(r"(?<!\d)01[016789][-. ]?\d{3,4}[-. ]?\d{4}(?!\d)")
+PHONE_RE = re.compile(r"(?<!\d)(?:01[016789][-. ]?\d{3,4}[-. ]?\d{4}|(?:02|0[3-6][1-5]|070|050\d|080)[-. ]\d{3,4}[-. ]\d{4})(?!\d)")
 MASK = "[MASK]"
 
 
-def regex_spans(text):
+def regex_spans(text, phone_re=None):
+    """형식이 정해진 개인정보(이메일 주소·주민등록번호·전화번호) 구간. phone_re 를 주면 그 전화번호 규칙을 쓴다 (비교용)."""
     spans = []
-    for label, rx in (("EMAIL", EMAIL_RE), ("RRN", RRN_RE), ("PHONE", PHONE_RE)):
+    for label, rx in (("EMAIL", EMAIL_RE), ("RRN", RRN_RE), ("PHONE", phone_re or PHONE_RE)):
         for m in rx.finditer(text):
             if not any(m.start() < e and s < m.end() for s, e, _ in spans):  # RRN 이 전화번호로 중복 탐지되는 것 방지
                 spans.append((m.start(), m.end(), label))
