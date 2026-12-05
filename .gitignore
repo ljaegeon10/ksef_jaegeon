@@ -30,3 +30,9 @@ names*.json
 eval_*.json
 review*.html
 review*.json
+
+# 모델 파일·설치 꾸러미 (모델은 저장소에 올리지 않는다)
+*.kodeid
+dist/
+build/
+*.egg-info/

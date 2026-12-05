@@ -7,6 +7,8 @@
     d.mask(lines)                                   # ["[NAME]야 내일 와", "번호 [PHONE]"]
     d.pseudonymize(lines, secret=b"...")            # 같은 사람은 늘 같은 가명, 받침을 맞춰 조사 유지
 
+    d = Deidentifier.from_file("m8.kodeid")           # 모델 파일 하나(tools/pack_model.py 로 묶은 것)에서: 설정도 파일에서 읽는다
+
 최종 구성: 인명 탐지 모델 하나(인명 확률 B+I 가 기준값 0.8 이상) -> 끝말 정리 -> 공백으로 끊긴 이름 묶기 -> 채팅 낱말 거르기
           -> 대화 안 전파(3번 이상, 절반 이상 이름으로 잡힌 말을 놓친 자리에) -> 대화 안 걸러내기(5번 이상 나왔는데 이름으로 잡힌
           비율이 0.3 미만인 말은 버림). 전화번호·이메일·주민등록번호는 정규표현식.
@@ -14,6 +16,7 @@
 quantize=True: 선형 층을 8비트 정수로 바꿔(동적 양자화) 메모리와 계산을 줄인다 (라즈베리 파이 같은 작은 기기용).
 """
 import os
+import platform
 
 import torch
 
@@ -42,12 +45,27 @@ class Deidentifier:
         self.thresh, self.prop, self.drop = thresh, prop, drop
         self.tg = N.HFTagger({"person_labels": ["PS", "PER"], "max_len": max_len}, device)
         self.tg.load(model_dir)
-        self.tg.model.eval()
+        self.tg.model.float().eval()  # 16비트로 저장한 가중치도 CPU 에서 돌도록 32비트로
         if quantize:
-            if "qnnpack" in torch.backends.quantized.supported_engines and os.uname().machine in ("aarch64", "arm64"):
+            if "qnnpack" in torch.backends.quantized.supported_engines and platform.machine().lower() in ("aarch64", "arm64"):
                 torch.backends.quantized.engine = "qnnpack"
             self.tg.model = torch.quantization.quantize_dynamic(self.tg.model, {torch.nn.Linear}, dtype=torch.qint8)
         self.batch_size = batch_size
+        self.manifest = None
+
+    @classmethod
+    def from_file(cls, path, cache_dir=None, **kw):
+        """모델 파일(.kodeid) 하나에서 불러온다. 기준값·전파·배제 설정은 파일에 적힌 값을 쓰고, 인자로 준 값이 있으면 그것을 쓴다.
+        처음 한 번만 cache_dir(기본 ~/.cache/kodeid)에 풀고 확인값(SHA-256)을 검사한다."""
+        from .bundle import extract
+        d, man = extract(path, cache_dir)
+        st = man.get("settings", {})
+        args = {"thresh": st.get("thresh", 0.8), "max_len": st.get("max_len", 256),
+                "prop": tuple(st["prop"]) if st.get("prop") else None, "drop": tuple(st["drop"]) if st.get("drop") else None}
+        args.update(kw)
+        self = cls(d, **args)
+        self.manifest = man
+        return self
 
     def _names(self, lines):
         """줄 단위 판단 + 후처리 -> 줄마다 [(시작, 끝)]."""
