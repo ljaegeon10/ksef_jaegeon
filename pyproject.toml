@@ -1,0 +1,22 @@
+# 비식별화 라이브러리만 설치한다: pip install .   ->  from kodeid import Deidentifier,  명령 kodeid
+# (실험 코드 run_all.py / train_ner.py / tools 는 설치하지 않고 이 폴더에서 그대로 돌린다: requirements.txt)
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kodeid"
+version = "1.0.0"
+description = "한국어 대화 데이터를 위한 오프라인 개인정보 비식별화 도구 (정규표현식 + 인명 탐지 + 마스킹·가명 치환)"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = ["torch>=2.3", "transformers>=4.56", "safetensors"]
+
+[project.scripts]
+kodeid = "kodeid.cli:main"
+
+[tool.setuptools]
+packages = ["kodeid"]
+
+[tool.setuptools.package-dir]
+kodeid = "pipeline"

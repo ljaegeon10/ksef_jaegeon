@@ -1102,6 +1102,16 @@ def main():
         open(os.path.join(ROOT, "eval_lex_probe.log"), "w", encoding="utf-8").close()
         run(["tools/miss_probe.py", "--model", "./ner_v16_distill", "--sets", ",".join(sets), "--lexicon", lex, "--lexicon-only",
              "--out", os.path.join(ROOT, "eval_lex_probe.json")], "eval_lex_probe")
+    elif job == "pack":  # 최종 모델(M8)을 설정·확인값·설명서와 함께 파일 하나로 묶는다 (PC 안 C:\ksef_data\release, 저장소 밖)
+        # 국립국어원 말뭉치로 학습한 모델이라 'local-only'(공개 배포하지 않음)로 적힌다. step 에 fp16 을 주면 16비트(크기 절반).
+        need("ner_v16_distill/config.json")
+        fp16 = step == "fp16"
+        out = D + r"\release\m8" + ("-fp16" if fp16 else "") + ".kodeid"
+        open(os.path.join(ROOT, "pack_m8.log"), "w", encoding="utf-8").close()
+        run(["tools/pack_model.py", "--model", "./ner_v16_distill", "--name", "m8", "--card", "tools/model_cards/m8.md",
+             "--out", out, "--device", "cuda", "--check", "2000",
+             "--note", "국립국어원 모두의 말뭉치로 학습(지식 증류)한 모델: 말뭉치 이용 조건에 따라 공개 배포하지 않음"]
+            + (["--fp16"] if fp16 else []), "pack_m8")
     elif job == "regexcheck":  # 정규표현식(전화번호·이메일·주민번호)이 연구 대화방에서 찾는 개수: 처음 규칙과 넓힌 규칙 (개수만, 모델 불필요)
         # 넓힌 규칙(유선 전화 포함)으로 바꿔도 대화방의 탐지 수가 같으면, 언어 모델 실험에 쓴 비식별화 데이터는 그대로다.
         need(D + r"\ksef_clean")

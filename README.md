@@ -120,6 +120,39 @@ python run_all.py --profile kakao --abc-dir <ksef_v2> --ner-metrics ./ner_large_
 4. 입력 방식은 `train_ner.py` 가 남긴 `ksef_ner.json` 을 보고 학습 때와 똑같이 맞춘다(없으면 글자 단위). 다른 개체명(LC/OG/…)은 무시하고 `ner.person_labels`(기본 PS, PER) 만 쓴다. `ner.ps_bias` 를 올리면 이름을 덜 놓친다(대신 오탐 증가) — 값은 `ner_metrics.json` 의 `ps_bias_sweep` 을 보고 고른다.
 5. 이 효과를 더 보려면 `preprocess.name_miss_rate: 0.15` 같은 **시뮬레이션 변수**를 줄 수 있다. 기본 0 이며, 쓰면 `report.md` 설정란에 표시된다.
 
+## 비식별화 라이브러리와 모델 파일 (배포)
+
+비식별화 기능만 따로 설치해 쓸 수 있다. 인터넷 연결 없이 CPU 만으로 동작한다.
+
+```bash
+pip install .            # 이 폴더에서. 설치 이름은 kodeid (torch, transformers 필요)
+```
+```python
+from kodeid import Deidentifier
+d = Deidentifier.from_file("m8.kodeid")                 # 모델 파일 하나. 작은 기기는 quantize=True
+d.find(lines)                                           # 줄마다 [(시작, 끝, 종류)]  종류: PER / PHONE / EMAIL / RRN
+d.mask(lines)                                           # ["[NAME]야 내일 와", "번호 [PHONE]"]
+d.pseudonymize(lines, secret=open("my.key", "rb").read())   # 같은 키면 같은 사람은 늘 같은 가명
+```
+```bash
+kodeid info   m8.kodeid                                 # 설정, 배포 조건, 설명서
+kodeid mask   m8.kodeid chat.txt -o out.txt             # 한 줄에 발화 하나, 파일 하나 = 대화 하나
+kodeid pseudo m8.kodeid chat.txt -o out.txt --key-file my.key
+```
+
+**모델 파일(.kodeid)** 은 모델 폴더를 설정(기준값 0.8, 전파 3회·0.5, 배제 5회·0.3)·파일별 SHA-256·설명서와 함께 묶은 파일 하나다
+(`pipeline/bundle.py`). 가중치와 토크나이저만 담고, 학습 기록과 PC 의 폴더 경로는 담지 않는다. 불러올 때 확인값이 다르면 거부한다.
+
+```bash
+python tools/steps.py pack          # PC: ./ner_v16_distill -> C:\ksef_data\release\m8.kodeid (+ .sha256), 결과 일치 확인
+python tools/steps.py pack fp16     # 가중치 16비트 (크기 절반)
+```
+
+- **M8 은 공개 배포하지 않는다.** 국립국어원 모두의 말뭉치로 학습한 모델이라 파일에 local-only 로 적히고, 저장소·허브에 올리지 않는다
+  (`.gitignore` 의 `*.kodeid`). 본인 기기(예: 라즈베리 파이)에는 USB·집 안 네트워크로만 옮긴다.
+- 공개 배포용 모델은 재배포가 허용된 자료만으로 학습한 뒤 `tools/pack_model.py --public --license "..."` 로 묶는다
+  (설명서 틀: `tools/model_cards/public_template.md`).
+
 ## 구조
 
 ```
@@ -132,6 +165,10 @@ pipeline/ner.py       문자 단위 인명 NER (hf / bilstm)
 pipeline/preprocess.py  A/B/C 데이터셋 생성, 탐지 통계, 추출 공격용 prefix
 pipeline/lm.py        LoRA/전체 파인튜닝, PPL, QA, PII 추출 평가
 pipeline/report.py    표·통계·CSV
+pipeline/deid_api.py  비식별화 라이브러리 (Deidentifier: find / mask / pseudonymize)
+pipeline/bundle.py    모델 파일(.kodeid) 만들기·읽기
+pipeline/cli.py       명령줄 (kodeid info / mask / pseudo)
+tools/pack_model.py   모델 폴더 -> 모델 파일, 결과 일치 확인
 ```
 
 가명화 비밀키는 `work/*/secret.key` 에 생성된다(또는 환경변수 `KSEF_SECRET`). **저장소에 올리지 말 것**(`.gitignore` 처리됨).
