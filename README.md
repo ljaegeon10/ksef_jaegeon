@@ -144,20 +144,23 @@ kodeid pseudo m8.kodeid chat.txt -o out.txt --key-file my.key
 (`pipeline/bundle.py`). 가중치와 토크나이저만 담고, 학습 기록과 PC 의 폴더 경로는 담지 않는다. 불러올 때 확인값이 다르면 거부한다.
 
 ```bash
-python tools/steps.py pack          # PC: ./ner_v16_distill -> C:\ksef_data\release\m8.kodeid (+ .sha256), 결과 일치 확인
+python tools/steps.py pack          # PC: ./ner_v16_distill -> C:\ksef_data\release\m8.kodeid (+ .sha256), 결과 일치 확인. 본인 기기 전용(local-only)
 python tools/steps.py pack fp16     # 가중치 16비트 (크기 절반)
 ```
 
+**공개 배포는 국립국어원의 결과물 공개 승인을 받은 뒤에 한다.** M8 은 모두의 말뭉치로 학습한 모델이다.
+
 ```bash
+python tools/steps.py pack public                       # 승인 뒤: 공개 배포용으로 다시 묶기 (CC BY-NC-SA 4.0)
 hf auth login                                           # PC 터미널에서 직접 (키는 채팅·파일에 남기지 않는다)
 python tools/steps.py publish <계정/저장소 이름>          # 모델 파일 + 확인값 + 설명서를 Hugging Face 모델 저장소에 올린다
 ```
 
-- **학습 자료는 공개하지 않고, 학습된 모델만 공개한다.** 국립국어원 모두의 말뭉치·AI Hub 자료·실제 대화와 거기서 만든 목록은
+- 학습 자료는 어떤 경우에도 공개하지 않는다. 국립국어원 모두의 말뭉치·AI Hub 자료·실제 대화와 거기서 만든 목록은
   PC 밖으로 내보내지 않는다. 모델 파일에는 가중치와 토크나이저만 들어간다.
-- M8 의 이용 조건은 CC BY-NC-SA 4.0 (바탕 모델·KLUE 의 동일조건, SmileStyle 의 비영리 조건을 따름).
-- 모델 파일은 크기가 커서 git 저장소에는 올리지 않는다 (`.gitignore` 의 `*.kodeid`). 공개 배포용(public)으로 묶은 파일만 `publish` 로 올라간다.
-- 실제 이름을 학습한 모델(연구 대화방으로 미세 조정한 것 등)은 `--public` 없이 묶어 본인 기기에서만 쓴다.
+- 승인 전에는 local-only 파일을 본인 기기(예: 라즈베리 파이)에 USB·집 안 네트워크로만 옮겨 쓴다. `publish` 는 local-only 파일을 거부한다.
+- 모델 파일은 크기가 커서 git 저장소에는 올리지 않는다 (`.gitignore` 의 `*.kodeid`).
+- 실제 이름을 학습한 모델(연구 대화방으로 미세 조정한 것 등)은 공개용으로 묶지 않는다.
 
 ## 구조
 
