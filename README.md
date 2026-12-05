@@ -148,10 +148,16 @@ python tools/steps.py pack          # PC: ./ner_v16_distill -> C:\ksef_data\rele
 python tools/steps.py pack fp16     # 가중치 16비트 (크기 절반)
 ```
 
-- **M8 은 공개 배포하지 않는다.** 국립국어원 모두의 말뭉치로 학습한 모델이라 파일에 local-only 로 적히고, 저장소·허브에 올리지 않는다
-  (`.gitignore` 의 `*.kodeid`). 본인 기기(예: 라즈베리 파이)에는 USB·집 안 네트워크로만 옮긴다.
-- 공개 배포용 모델은 재배포가 허용된 자료만으로 학습한 뒤 `tools/pack_model.py --public --license "..."` 로 묶는다
-  (설명서 틀: `tools/model_cards/public_template.md`).
+```bash
+hf auth login                                           # PC 터미널에서 직접 (키는 채팅·파일에 남기지 않는다)
+python tools/steps.py publish <계정/저장소 이름>          # 모델 파일 + 확인값 + 설명서를 Hugging Face 모델 저장소에 올린다
+```
+
+- **학습 자료는 공개하지 않고, 학습된 모델만 공개한다.** 국립국어원 모두의 말뭉치·AI Hub 자료·실제 대화와 거기서 만든 목록은
+  PC 밖으로 내보내지 않는다. 모델 파일에는 가중치와 토크나이저만 들어간다.
+- M8 의 이용 조건은 CC BY-NC-SA 4.0 (바탕 모델·KLUE 의 동일조건, SmileStyle 의 비영리 조건을 따름).
+- 모델 파일은 크기가 커서 git 저장소에는 올리지 않는다 (`.gitignore` 의 `*.kodeid`). 공개 배포용(public)으로 묶은 파일만 `publish` 로 올라간다.
+- 실제 이름을 학습한 모델(연구 대화방으로 미세 조정한 것 등)은 `--public` 없이 묶어 본인 기기에서만 쓴다.
 
 ## 구조
 
@@ -169,6 +175,7 @@ pipeline/deid_api.py  비식별화 라이브러리 (Deidentifier: find / mask / 
 pipeline/bundle.py    모델 파일(.kodeid) 만들기·읽기
 pipeline/cli.py       명령줄 (kodeid info / mask / pseudo)
 tools/pack_model.py   모델 폴더 -> 모델 파일, 결과 일치 확인
+tools/publish_model.py  모델 파일을 Hugging Face 모델 저장소에 올리기
 ```
 
 가명화 비밀키는 `work/*/secret.key` 에 생성된다(또는 환경변수 `KSEF_SECRET`). **저장소에 올리지 말 것**(`.gitignore` 처리됨).

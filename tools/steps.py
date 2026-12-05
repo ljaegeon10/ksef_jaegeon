@@ -1103,15 +1103,26 @@ def main():
         run(["tools/miss_probe.py", "--model", "./ner_v16_distill", "--sets", ",".join(sets), "--lexicon", lex, "--lexicon-only",
              "--out", os.path.join(ROOT, "eval_lex_probe.json")], "eval_lex_probe")
     elif job == "pack":  # 최종 모델(M8)을 설정·확인값·설명서와 함께 파일 하나로 묶는다 (PC 안 C:\ksef_data\release, 저장소 밖)
-        # 국립국어원 말뭉치로 학습한 모델이라 'local-only'(공개 배포하지 않음)로 적힌다. step 에 fp16 을 주면 16비트(크기 절반).
+        # 학습 자료(국립국어원 말뭉치 등)는 재배포하지 않고, 학습된 모델만 공개 배포용으로 묶는다. 파일에는 가중치·토크나이저만 들어간다.
+        # 이용 조건 CC BY-NC-SA 4.0: 바탕 모델·KLUE 가 동일조건(SA), 학습에 쓴 SmileStyle 이 비영리(NC) 조건이라 가장 좁은 쪽을 따름.
+        # step 에 fp16 을 주면 가중치 16비트(크기 절반).
         need("ner_v16_distill/config.json")
         fp16 = step == "fp16"
         out = D + r"\release\m8" + ("-fp16" if fp16 else "") + ".kodeid"
         open(os.path.join(ROOT, "pack_m8.log"), "w", encoding="utf-8").close()
         run(["tools/pack_model.py", "--model", "./ner_v16_distill", "--name", "m8", "--card", "tools/model_cards/m8.md",
-             "--out", out, "--device", "cuda", "--check", "2000",
-             "--note", "국립국어원 모두의 말뭉치로 학습(지식 증류)한 모델: 말뭉치 이용 조건에 따라 공개 배포하지 않음"]
+             "--out", out, "--device", "cuda", "--check", "2000", "--public", "--license", "CC BY-NC-SA 4.0",
+             "--note", "학습 자료(국립국어원 모두의 말뭉치 등)는 포함하지 않으며 재배포하지 않는다. 학습된 모델만 배포한다."]
             + (["--fp16"] if fp16 else []), "pack_m8")
+    elif job == "publish":  # 묶은 모델 파일을 Hugging Face 모델 저장소에 올린다. 먼저 터미널에서 직접 hf auth login (키는 채팅에 붙이지 않는다)
+        # 사용법: steps.py publish <저장소 이름, 예: 계정/kodeid-m8> [fp16] [private]   공개 배포용(public)으로 묶은 파일만 올라간다.
+        if not step or "/" not in step:
+            raise SystemExit("사용법: steps.py publish <계정/저장소 이름> [fp16] [private]")
+        rest = sys.argv[3:]
+        out = D + r"\release\m8" + ("-fp16" if "fp16" in rest else "") + ".kodeid"
+        need(out)
+        open(os.path.join(ROOT, "publish_m8.log"), "w", encoding="utf-8").close()
+        run(["tools/publish_model.py", "--file", out, "--repo", step] + (["--private"] if "private" in rest else []), "publish_m8")
     elif job == "regexcheck":  # 정규표현식(전화번호·이메일·주민번호)이 연구 대화방에서 찾는 개수: 처음 규칙과 넓힌 규칙 (개수만, 모델 불필요)
         # 넓힌 규칙(유선 전화 포함)으로 바꿔도 대화방의 탐지 수가 같으면, 언어 모델 실험에 쓴 비식별화 데이터는 그대로다.
         need(D + r"\ksef_clean")
