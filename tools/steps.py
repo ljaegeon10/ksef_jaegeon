@@ -1119,6 +1119,8 @@ def main():
                 "--note", "국립국어원의 결과물 공개 승인을 받아 배포한다. 학습 자료는 포함하지 않으며 재배포하지 않는다."] if public else
                ["--note", "국립국어원 모두의 말뭉치로 학습한 모델: 결과물 공개 승인 전에는 본인 기기에서만 쓴다."])
             + (["--fp16"] if fp16 else []), "pack_m8")
+    elif job == "backup":  # 숫자만 든 결과 파일을 iCloud Drive(또는 지정한 폴더)로 복사. 원본은 그대로 둔다
+        run(["tools/backup_results.py", "--src", D] + sys.argv[2:], "backup")
     elif job == "publish":  # 묶은 모델 파일을 Hugging Face 모델 저장소에 올린다. 먼저 터미널에서 직접 hf auth login (키는 채팅에 붙이지 않는다)
         # 사용법: steps.py publish <저장소 이름, 예: 계정/kodeid-m8> [fp16] [private]   'pack public' 으로 묶은 파일만 올라간다 (승인 뒤).
         if not step or "/" not in step:
