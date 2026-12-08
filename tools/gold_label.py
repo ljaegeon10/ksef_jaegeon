@@ -45,6 +45,9 @@ def main():
                          "저장하면 전체 줄이 들어간 새 gold.json 이 나온다 (같은 줄·같은 dev/test)")
     ap.add_argument("--exclude", default=None, help="이미 정답을 단 gold.json (쉼표로 여러 개): 그 줄들은 뽑지 않는다")
     ap.add_argument("--all-test", action="store_true", help="뽑은 줄을 모두 최종 평가용(test)으로 둔다 (새 평가 세트용)")
+    ap.add_argument("--blank", action="store_true",
+                    help="미리 칠하지 않는다: 층(이름이 잡힌 줄/안 잡힌 줄)은 --abc 로 나누어 뽑되, 화면에는 아무것도 칠하지 않아 "
+                         "사람이 도구의 예측을 보지 않고 정답을 단다 (미리 칠한 화면에 끌려 이름을 놓치는지 확인용)")
     ap.add_argument("--from-split", default="test", choices=["test", "train"],
                     help="줄을 뽑을 파일. test 의 이름 든 줄을 다 쓰면 train 에서 뽑는다 (사전 없는 모델 n11·ps 는 카톡을 학습하지 않았으므로 "
                          "공정하다. 다만 M3·M4 는 train 줄로 학습했고 이름 사전도 train 줄에서 만들었으므로 그 모델들의 점수는 참고용)")
@@ -93,7 +96,7 @@ def main():
     n_pos = min(len(pos), int(a.n * a.name_ratio))
     pick = rng.sample(pos, n_pos) + rng.sample(neg, min(len(neg), a.n - n_pos))
     rng.shuffle(pick)
-    rows = [{"i": i, "h": line_hash(A[i]), "text": A[i], "pre": pre[i], "split": "test" if a.all_test else ("dev" if k % 2 == 0 else "test")}
+    rows = [{"i": i, "h": line_hash(A[i]), "text": A[i], "pre": [] if a.blank else pre[i], "split": "test" if a.all_test else ("dev" if k % 2 == 0 else "test")}
             for k, i in enumerate(pick)]
     os.makedirs(a.out, exist_ok=True)
     tpl = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "gold_label_template.html"), encoding="utf-8").read()

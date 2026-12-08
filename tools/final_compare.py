@@ -64,7 +64,38 @@ def strata_weights(abc, d, corpus, idx):
     N = {True: sum(pos), False: sum(1 for t, p in zip(A, pos) if not p and len(t.strip()) >= 2)}
     rows = [i - off for i in idx]
     n = {True: sum(pos[i] for i in rows), False: sum(not pos[i] for i in rows)}
-    return [N[pos[i]] / max(1, n[pos[i]]) for i in rows]
+    return [N[pos[i]] / max(1, n[pos[i]]) for i in rows], [pos[i] for i in rows], N
+
+
+def strata_report(G, P, w, flag, n_boot, seed=0):
+    """층별 개수(줄, 정답 이름, 예측, 맞힘)와, 층 안에서만 다시 뽑는 부트스트랩으로 가중 P/R/F1 의 95% 구간."""
+    import random
+    rows = [(len(set(map(tuple, g)) & set(map(tuple, p))), len(g), len(p)) for g, p in zip(G, P)]
+    cnt = {}
+    for f, r in zip(flag, rows):
+        c = cnt.setdefault(f, [0, 0, 0, 0])
+        c[0] += 1
+        c[1] += r[1]
+        c[2] += r[2]
+        c[3] += r[0]
+
+    def wprf(ix):
+        tp = sum(w[i] * rows[i][0] for i in ix)
+        ng = sum(w[i] * rows[i][1] for i in ix)
+        npd = sum(w[i] * rows[i][2] for i in ix)
+        p_, r_ = tp / max(1e-9, npd), tp / max(1e-9, ng)
+        return p_, r_, (2 * p_ * r_ / (p_ + r_) if p_ + r_ else 0.0)
+    groups = {f: [i for i, x in enumerate(flag) if x == f] for f in set(flag)}
+    rng = random.Random(seed)
+    vals = []
+    for _ in range(n_boot):
+        ix = [g[rng.randrange(len(g))] for g in groups.values() for _ in g]
+        vals.append(wprf(ix))
+    ci = []
+    for j in range(3):
+        v = sorted(x[j] for x in vals)
+        ci.append((v[int(0.025 * len(v))], v[int(0.975 * len(v)) - 1]) if v else (float("nan"), float("nan")))
+    return cnt, ci
 
 
 def main():
@@ -81,6 +112,7 @@ def main():
     ap.add_argument("--nikl-sub", default=None)
     ap.add_argument("--min-count", type=int, default=2)
     ap.add_argument("--strata", default="", help="세트이름=정답을 뽑을 때 쓴 --abc 폴더 를 쉼표로 (층별 가중 보정)")
+    ap.add_argument("--strata-boot", type=int, default=2000, help="가중 점수의 95%% 구간을 낼 층별 부트스트랩 횟수 (0 = 안 함)")
     ap.add_argument("--bootstrap", type=int, default=2000)
     ap.add_argument("--out", default=None)
     ap.add_argument("--device", default=None)
@@ -179,9 +211,12 @@ def main():
     for name, d, corpus, idx, G in sets:
         L = [corpus[i] for i in idx]
         P = {k: [preds[k][d][i] for i in idx] for k in keys}
-        EG.WEIGHTS = strata_weights(strata[name], d, corpus, idx) if name in strata else None
+        wts = flags = None
+        if name in strata:
+            wts, flags, Npop = strata_weights(strata[name], d, corpus, idx)
+        EG.WEIGHTS = wts
         res = {k: score(G, P[k]) for k in keys}
-        wts, EG.WEIGHTS = EG.WEIGHTS, None
+        EG.WEIGHTS = None
         ci, diff = bootstrap(G, P, a.bootstrap) if a.bootstrap else ({}, {})
         print(f"\n===== {name}: 줄 {len(L)}개, 정답 이름 {sum(map(len, G))}개 =====")
         if wts is not None:
@@ -197,6 +232,16 @@ def main():
             wc = f"   {r['wP']:.3f}  {r['wR']:.3f}  {r['wF1']:.3f} " if "wP" in r else ""
             print(f"  {k:<{w}}  {r['P']:.3f}  {r['R']:.3f}  {r['F1']:.3f}{wc}{tail}")
         out[name] = {k: dict(res[k], diff=list(diff[k]) if k in diff else None) for k in keys}
+        if wts is not None:
+            cnt, wci = strata_report(G, P[ref], wts, flags, a.strata_boot)
+            for f, lab in ((True, "이름이 미리 잡힌 줄"), (False, "안 잡힌 줄")):
+                c = cnt.get(f, [0, 0, 0, 0])
+                print(f"  [{lab}] 전체 {Npop[f]}줄 중 표본 {c[0]}줄: 정답 이름 {c[1]}, '{ref}' 예측 {c[2]}, 맞힘 {c[3]}, 틀린 예측 {c[2] - c[3]}")
+            if a.strata_boot:
+                print(f"  '{ref}' 가중 P 95% 구간 [{wci[0][0]:.3f}, {wci[0][1]:.3f}]  가중 R [{wci[1][0]:.3f}, {wci[1][1]:.3f}]  "
+                      f"가중 F1 [{wci[2][0]:.3f}, {wci[2][1]:.3f}]  (층 안에서 다시 뽑기 {a.strata_boot}회)")
+            out[name][ref]["strata"] = {"pop": {str(f): Npop[f] for f in Npop}, "counts": {str(f): cnt[f] for f in cnt},
+                                        "wci": wci}
         if lex is not None:
             print(f"  [재현율을 말뭉치 이름 여부로 나눔] 말뭉치에 사람 이름으로 {a.min_count}번 이상 = 있음")
             for k in keys:

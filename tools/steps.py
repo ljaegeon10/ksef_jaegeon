@@ -10,6 +10,7 @@
 """
 import datetime
 import filecmp
+import glob
 import os
 import re
 import subprocess
@@ -1090,8 +1091,20 @@ def main():
             sets = [x + "|all" for x in sets6 if x.split("=", 1)[0] in pick]
             run(["tools/final_compare.py", "--ours", "v16=./ner_v16_distill", "--sets", ",".join(sets), "--strata", strata,
                  "--bootstrap", "0", "--out", os.path.join(ROOT, "results", "final_strata.json")], "eval_final_strata")
+        elif step == "blind":  # 3) 칠하지 않은 화면으로 정답 달기: 연구 대화방에서 '이름이 안 잡힌 줄'만 새로 300줄 (기존 정답 줄 제외)
+            golds = [g for g in sorted(glob.glob(D + r"\gold*\gold.json")) if "gold_blind" not in g]
+            run(["tools/gold_label.py", "--src", D + r"\ksef_clean", "--abc", D + r"\ksef_v7", "--from-split", "train",
+                 "--n", "300", "--name-ratio", "0", "--all-test", "--blank", "--seed", "11",
+                 "--exclude", ",".join(golds), "--out", D + r"\gold_blind"], "strata_blind")
+            print("C:\\ksef_data\\gold_blind\\gold_label.html 을 열어, 칠해진 것 없이 줄마다 이름을 직접 표시하고 저장 (gold.json 을 같은 폴더에)")
+        elif step == "blindeval":  # 4) 칠하지 않고 단 정답에서 최종 구성(M8)을 한 번 잰다 (측정만)
+            need("ner_v16_distill/config.json")
+            need(D + r"\gold_blind\gold.json")
+            run(["tools/final_compare.py", "--ours", "v16=./ner_v16_distill",
+                 "--sets", f"B={D}\\ksef_clean|{D}\\gold_blind\\gold.json|all", "--strata", f"B={D}\\ksef_v7",
+                 "--bootstrap", "0", "--out", os.path.join(ROOT, "results", "final_blind.json")], "eval_final_blind")
         else:
-            raise SystemExit("사용법: steps.py strata find | final R1=폴더,...")
+            raise SystemExit("사용법: steps.py strata find | final R1=폴더,... | blind | blindeval")
     elif job == "missprobe":  # 최종 구성이 놓친 이름을 종류별로 세고, 참여자 이름 씨앗·앞 발화 문맥을 미리 재 본다 (개발용 세트만)
         need("ner_v16_distill/config.json")
         sets = [f"R1={D}\\ksef_clean|{D}\\gold\\gold.json|all", f"R2={D}\\ksef_clean|{D}\\gold3\\gold.json|all",
