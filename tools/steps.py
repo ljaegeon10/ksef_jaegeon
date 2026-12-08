@@ -1074,6 +1074,24 @@ def main():
             cmd += ["--nikl-sub", EX + r"\nikl2020_sub.jsonl"]
         open(os.path.join(ROOT, "eval_final_compare.log"), "w", encoding="utf-8").close()
         run(cmd, "eval_final_compare")
+    elif job == "strata":  # 정답 세트의 층별 가중 보정 (이름 든 줄을 많이 뽑은 영향을 되돌림). 측정만, 고르지 않음
+        sets6 = [f"R1={D}\\ksef_clean|{D}\\gold\\gold.json", f"R2={D}\\ksef_clean|{D}\\gold3\\gold.json",
+                 f"R3={D}\\ksef_clean|{D}\\gold4\\gold.json", f"P1={D}\\ext_kakao|{D}\\ext_gold\\gold.json",
+                 f"P2={D}\\ext_kakao|{D}\\ext_gold2\\gold.json", f"P3={D}\\ext_kakao|{D}\\ext_gold3\\gold.json"]
+        if step == "find":  # 1) 정답 줄을 뽑을 때 쓴 --abc 폴더를 seed 로 재현해 찾는다
+            run(["tools/strata_find.py", "--sets", ",".join(sets6), "--root", D,
+                 "--out", os.path.join(ROOT, "results", "strata_find.json")], "strata_find")
+        elif step == "final":  # 2) 최종 구성(M8)을 찾은 폴더로 보정해 잰다: steps.py strata final R1=ksef_v5,R2=ksef_v7,...
+            need("ner_v16_distill/config.json")
+            if len(sys.argv) < 4:
+                raise SystemExit("사용법: steps.py strata final R1=폴더,R2=폴더,... (strata find 에서 재현된 폴더만)")
+            pick = dict(x.split("=", 1) for x in sys.argv[3].split(","))
+            strata = ",".join(f"{k}={D}\\{v}" for k, v in pick.items())
+            sets = [x + "|all" for x in sets6 if x.split("=", 1)[0] in pick]
+            run(["tools/final_compare.py", "--ours", "v16=./ner_v16_distill", "--sets", ",".join(sets), "--strata", strata,
+                 "--bootstrap", "0", "--out", os.path.join(ROOT, "results", "final_strata.json")], "eval_final_strata")
+        else:
+            raise SystemExit("사용법: steps.py strata find | final R1=폴더,...")
     elif job == "missprobe":  # 최종 구성이 놓친 이름을 종류별로 세고, 참여자 이름 씨앗·앞 발화 문맥을 미리 재 본다 (개발용 세트만)
         need("ner_v16_distill/config.json")
         sets = [f"R1={D}\\ksef_clean|{D}\\gold\\gold.json|all", f"R2={D}\\ksef_clean|{D}\\gold3\\gold.json|all",

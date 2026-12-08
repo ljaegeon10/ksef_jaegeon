@@ -15,6 +15,9 @@
   -> 기준과의 F1 차이를 짝지은 부트스트랩 95% 구간으로 낸다.
 --avg "T=ps+v14+v20" --pool ps=폴더,v14=폴더,v20=폴더 --avg-thresh 0.7 을 주면 여러 모델의 토큰별 인명 확률을 평균한 결합도
   같은 후처리로 잰다: '(발화 단위)' = 후처리까지만, '+ 대화 단위 판단' = 같은 전파·걸러내기를 붙인 것.
+--strata "R1=폴더,R2=폴더" 를 주면 그 세트에 층별 가중 보정 점수(wP, wR, wF1)도 낸다. 폴더는 정답 줄을 뽑을 때 쓴 --abc
+  (tools/strata_find.py 로 재현해 찾은 것). 정답 세트는 '이름이 미리 잡힌 줄'을 많이 뽑았으므로, 줄마다 그 줄이 대표하는
+  전체 줄 수로 가중해 대화 전체 기준의 정밀도·재현율을 추정한다 (eval_gold.py --strata-abc 와 같은 계산).
 --nikl-sub 가 있으면 기준 행의 재현율을 '말뭉치에 사람 이름으로 2번 이상 나온 이름 / 아닌 이름' 으로 나눠 센다 (놓친 이름 분석).
 """
 import argparse
@@ -27,6 +30,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from combo_search import avg_probs, decode  # noqa: E402
 from err_cats import bootstrap  # noqa: E402
+import eval_gold as EG  # noqa: E402
 from eval_gold import HubTagger, score, strip  # noqa: E402
 from pipeline.name_filter import is_not_name  # noqa: E402
 from pipeline.recall import apply_name_list, auto_name_list, drop_names, rare_name_list, trim_suffix  # noqa: E402
@@ -45,6 +49,24 @@ def room(corpus, P, prop, drop):
     return drop_names(corpus, out, rare_name_list(corpus, P, drop[0], drop[1]))[0]
 
 
+def strata_weights(abc, d, corpus, idx):
+    """정답 줄마다 '이 줄이 대표하는 전체 줄 수'. 층 = --abc 결과에서 이름이 미리 잡힌 줄 / 안 잡힌 줄 (gold_label.py 와 같은 정의)."""
+    from kakao_convert import align
+    from make_abc import find_dir, read
+    n_train = len(read(os.path.join(d, "train.jsonl"))) if os.path.exists(os.path.join(d, "train.jsonl")) else 0
+    part = "train" if idx and max(idx) < n_train else "test"
+    off = 0 if part == "train" else n_train
+    A = read(os.path.join(find_dir(abc, "오리지널"), part + ".jsonl"))
+    B = read(os.path.join(find_dir(abc, "제거"), part + ".jsonl"))
+    if A != corpus[off:off + len(A)]:
+        raise SystemExit(f"--strata 의 {abc} 오리지널 {part} 가 세트의 원문과 다릅니다")
+    pos = [any(lab == "PER" for *_, lab in (align(x, y) or [])) and x.strip() != "" for x, y in zip(A, B)]
+    N = {True: sum(pos), False: sum(1 for t, p in zip(A, pos) if not p and len(t.strip()) >= 2)}
+    rows = [i - off for i in idx]
+    n = {True: sum(pos[i] for i in rows), False: sum(not pos[i] for i in rows)}
+    return [N[pos[i]] / max(1, n[pos[i]]) for i in rows]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ours", required=True, help="이름=폴더 를 쉼표로. 첫 모델이 비교 기준")
@@ -58,6 +80,7 @@ def main():
     ap.add_argument("--drop", default="5:0.3")
     ap.add_argument("--nikl-sub", default=None)
     ap.add_argument("--min-count", type=int, default=2)
+    ap.add_argument("--strata", default="", help="세트이름=정답을 뽑을 때 쓴 --abc 폴더 를 쉼표로 (층별 가중 보정)")
     ap.add_argument("--bootstrap", type=int, default=2000)
     ap.add_argument("--out", default=None)
     ap.add_argument("--device", default=None)
@@ -149,23 +172,30 @@ def main():
                 if k in ("PS", "PER"):
                     lex["".join(t[s:e].split())] += 1
 
+    strata = dict(x.split("=", 1) for x in a.strata.split(",") if x)
     out = {}
     keys = list(preds)
     w = max(len(k) for k in keys)
     for name, d, corpus, idx, G in sets:
         L = [corpus[i] for i in idx]
         P = {k: [preds[k][d][i] for i in idx] for k in keys}
+        EG.WEIGHTS = strata_weights(strata[name], d, corpus, idx) if name in strata else None
         res = {k: score(G, P[k]) for k in keys}
+        wts, EG.WEIGHTS = EG.WEIGHTS, None
         ci, diff = bootstrap(G, P, a.bootstrap) if a.bootstrap else ({}, {})
         print(f"\n===== {name}: 줄 {len(L)}개, 정답 이름 {sum(map(len, G))}개 =====")
-        print(f"  {'행':<{w}}       P      R     F1   기준('{ref}')과의 F1 차이 [95% 구간]  더 높을 확률")
+        if wts is not None:
+            print(f"  층별 보정 ({strata[name]}): 표본 한 줄이 대표하는 전체 줄 수 {min(wts):.1f} ~ {max(wts):.1f}")
+        wh = "   가중 P  가중 R  가중 F1" if wts is not None else ""
+        print(f"  {'행':<{w}}       P      R     F1{wh}   기준('{ref}')과의 F1 차이 [95% 구간]  더 높을 확률")
         for k in keys:
             r = res[k]
             tail = ""
             if k in diff:
                 dd, lo, hi, win = diff[k]
                 tail = f"   {dd:+.3f} [{lo:+.3f}, {hi:+.3f}]  {win:.2f}"
-            print(f"  {k:<{w}}  {r['P']:.3f}  {r['R']:.3f}  {r['F1']:.3f}{tail}")
+            wc = f"   {r['wP']:.3f}  {r['wR']:.3f}  {r['wF1']:.3f} " if "wP" in r else ""
+            print(f"  {k:<{w}}  {r['P']:.3f}  {r['R']:.3f}  {r['F1']:.3f}{wc}{tail}")
         out[name] = {k: dict(res[k], diff=list(diff[k]) if k in diff else None) for k in keys}
         if lex is not None:
             print(f"  [재현율을 말뭉치 이름 여부로 나눔] 말뭉치에 사람 이름으로 {a.min_count}번 이상 = 있음")
@@ -184,6 +214,7 @@ def main():
                 print(f"    {k:<{w}}  {cells}")
                 out[name][k]["by_corpus"] = {f"{g_}_{x}": c[g_, x] for g_ in ("있음", "없음") for x in ("정답", "맞힘")}
     if a.out:
+        os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
         json.dump(out, open(a.out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
         print(f"\n저장: {a.out}")
 
