@@ -17,7 +17,7 @@ import sys
 import unicodedata
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from pipeline.pii import PHONE_RE, PHONE_RE_V1, Pseudonymizer, has_final, regex_spans  # noqa: E402
+from pipeline.pii import PHONE_RE, PHONE_RE_V1, Pseudonymizer, final_class, has_final, regex_spans  # noqa: E402
 from pipeline.synth import R1, R2, SURNAMES, _NAME_SYLLABLES  # noqa: E402
 
 RULES = (("처음 규칙 (휴대전화만)", PHONE_RE_V1), ("넓힌 규칙 (유선 전화 포함)", PHONE_RE))
@@ -96,8 +96,8 @@ def run_chat(src):
     print("\n(개수만 출력함. 두 규칙의 전화번호 수가 같으면 넓힌 규칙으로 바꿔도 비식별화 결과가 같다.)")
 
 
-def run_pseudo(n, seed):
-    """가상 인명 n 개(성+이름 3글자, 이름만 2글자, 외자)를 가명으로 바꿔 성질을 센다."""
+def run_pseudo(n, seed, style="v2"):
+    """가상 인명 n 개(성+이름 3글자, 이름만 2글자, 외자)를 가명으로 바꿔 성질을 센다. style: v2(논문 실험) 또는 v3(ㄹ 받침 구분)."""
     rng = random.Random(seed)
     syl = list(dict.fromkeys(R1 + R2 + list(_NAME_SYLLABLES)))
     given = sorted({a + b for a in syl for b in syl if a != b})
@@ -106,20 +106,23 @@ def run_pseudo(n, seed):
     full = [rng.choice(SURNAMES) + g for g in given]
     names = full + given  # '김민수' 와 '민수' 를 모두 넣는다
     key = b"regex_eval_test_key_1"
-    ps = Pseudonymizer(key, names, "v2")
+    ps = Pseudonymizer(key, names, style)
     out = {x: ps.replace("PER", x) for x in names}
-    ps2 = Pseudonymizer(key, names, "v2")
+    ps2 = Pseudonymizer(key, names, style)
     out2 = {x: ps2.replace("PER", x) for x in reversed(names)}
-    ps3 = Pseudonymizer(b"regex_eval_test_key_2", names, "v2")
+    ps3 = Pseudonymizer(b"regex_eval_test_key_2", names, style)
     out3 = {x: ps3.replace("PER", x) for x in names}
     real = set(names)
-    print(f"가상 인명 {len(names)}개 (성+이름 {len(full)}, 이름만 {len(given)})")
+    print(f"가상 인명 {len(names)}개 (성+이름 {len(full)}, 이름만 {len(given)}), 가명 방식 {style}")
     print(f"  음절 수가 같은 가명               {sum(len(out[x]) == len(x) for x in names)} / {len(names)}")
     print(f"  끝 음절의 받침 유무가 같은 가명    {sum(has_final(out[x][-1]) == has_final(x[-1]) for x in names)} / {len(names)}")
+    rieul = [x for x in names if final_class(x[-1]) == 1]
+    print(f"  끝 음절의 받침 종류(없음/ㄹ/그 밖)가 같은 가명  {sum(final_class(out[x][-1]) == final_class(x[-1]) for x in names)} / {len(names)}")
+    print(f"  ㄹ 받침 인명 중 '(으)로'가 그대로 맞는 가명      {sum(final_class(out[x][-1]) in (0, 1) for x in rieul)} / {len(rieul)}")
     print(f"  서로 다른 인명이 같은 가명이 된 경우  {len(names) - len(set(out.values()))}")
     print(f"  입력 인명과 같은 가명이 나온 경우     {sum(v in real for v in out.values())}")
     print(f"  '성+이름'과 '이름만'의 이름 부분이 같은 가명  {sum(out[f][1:] == out[g] for f, g in zip(full, given))} / {len(given)}")
-    ps4 = Pseudonymizer(key, names, "v2")
+    ps4 = Pseudonymizer(key, names, style)
     out4 = {x: ps4.replace("PER", x) for x in names}
     print(f"  같은 키, 같은 순서로 다시 실행했을 때 같은 가명  {sum(out[x] == out4[x] for x in names)} / {len(names)}")
     # 겹치는 가명을 피하려고 다음 후보로 넘어가므로, 인명이 나오는 순서가 달라지면 일부 가명이 달라진다
@@ -138,13 +141,14 @@ def main():
     ap.add_argument("--pseudo", action="store_true")
     ap.add_argument("--n", type=int, default=2000)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--pseudo-style", default="v2", choices=["v2", "v3"], help="v2: 논문 실험의 가명 방식, v3: ㄹ 받침까지 구분")
     a = ap.parse_args()
     if a.public:
         run_public(a.local)
     if a.chat:
         run_chat(a.chat)
     if a.pseudo:
-        run_pseudo(a.n, a.seed)
+        run_pseudo(a.n, a.seed, a.pseudo_style)
 
 
 if __name__ == "__main__":

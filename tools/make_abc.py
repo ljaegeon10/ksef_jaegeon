@@ -10,6 +10,7 @@
         전화·이메일은 해시에서 만든 가짜 값, 주민번호는 [RRN].
         --pseudo-style v2(기본): 자연스러운 이름 음절 + 끝 글자 받침 유무 유지(조사 일치) + '김민수'/'민수' 이름 공유.
         --pseudo-style v1: 예전 방식(합성 실명 음절을 뺀 음절, 이름 통째로 매핑).
+        --pseudo-style v3: v2 + 받침 종류(없음/ㄹ/그 밖)까지 맞춤('하늘로' 같은 '(으)로' 조사 유지).
 --names <names.json>: tools/name_candidates.py 로 검수한 이름 사전. 사전의 이름은 데이터 어디에 나오든 지우고(NER 이 놓쳐도),
         '아님'은 NER 이 잡아도 버리고, '애매'는 NER 이 이름이라고 할 때만 지운다. stats.json 에 NER 단독 대비 통계가 남는다.
 --reuse <기존 출력 폴더>: NER 을 다시 돌리지 않고 그 폴더의 오리지널·제거를 그대로 복사하고 치환만 새로 만든다.
@@ -178,7 +179,7 @@ def main():
     ap.add_argument("--device", default=None)
     ap.add_argument("--compare-with", default=None, help="기존 ksef 폴더 (제거 데이터와 일치율 비교)")
     ap.add_argument("--no-name-filter", action="store_true", help="채팅체 오탐 제거 규칙(ㅇㅃㄴ, 야야야 등)을 끈다")
-    ap.add_argument("--pseudo-style", default="v2", choices=["v1", "v2"])
+    ap.add_argument("--pseudo-style", default="v2", choices=["v1", "v2", "v3"])
     ap.add_argument("--names", default=None, help="검수한 이름 사전 names.json (tools/name_candidates.py)")
     ap.add_argument("--strict-names", action="store_true", help="--names 와 함께: 사전에 없는 NER 판단은 버린다 (정밀도 우선)")
     ap.add_argument("--cands", default=None, help="name_candidates.py 의 candidates.json (--auto-amb 용)")

@@ -83,6 +83,9 @@ python run_all.py --profile kakao --abc-dir <ksef_v2> --ner-metrics ./ner_large_
 ```
 치환은 기본이 `--pseudo-style v2` 다: 흔한 이름 음절로 만든 가명, 끝 글자 받침 유무를 원본과 맞춰 조사(아/야, 이/가)가
 그대로 맞게, '김민수'와 '민수'는 같은 이름 가명을 공유. 예전 방식은 `--pseudo-style v1`.
+`--pseudo-style v3` 은 v2 에 더해 받침 종류(없음 / ㄹ / 그 밖)까지 맞춘다. ㄹ 받침 뒤의 '(으)로'는 '로'가 붙으므로
+('하늘로'), v3 이어야 '하늘로' 같은 문장이 어색해지지 않는다. 라이브러리(`Deidentifier.pseudonymize`)는 v3 을 쓴다.
+논문의 실험 데이터는 v2 로 만들었으므로, 그 결과를 다시 만들 때는 v2 를 쓴다. 비교: `python tools/regex_eval.py --pseudo --pseudo-style v3`.
 이미 만든 폴더에서 치환만 바꾸려면 `--reuse <ksef_v2> --out <ksef_v3>` (NER 없이 오리지널·제거를 그대로 복사, 탐지 위치 동일).
 
 끝나면 `report.md` 와 함께 논문 형식의 `paper_results.md`(표 1~4, 통계 검정, 결과 서술 초안)가 자동으로 생긴다.
