@@ -528,7 +528,11 @@ def keys(spec):
     if spec.startswith("-"):  # -llm,glk : 이것들만 빼고 전부
         drop = set(spec[1:].split(","))
         return [k for k, v in REGISTRY.items() if k not in drop and v["group"] not in drop]
-    return [k for k in spec.split(",") if k]
+    ks = [k for k in spec.split(",") if k]
+    bad = [k for k in ks if k not in REGISTRY]
+    if bad:
+        raise SystemExit(f"등록되지 않은 모델 키: {bad}. python tools/hub_models.py --list 로 확인")
+    return ks
 
 
 SMOKE = ["어제 김민수랑 영화 봤어", "지수야 내일 몇 시에 만나?", "박서준 선생님께 연락드렸습니다", "ㅋㅋㅋ 오늘 날씨 좋다"]
