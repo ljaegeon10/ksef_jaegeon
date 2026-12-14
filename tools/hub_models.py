@@ -112,8 +112,9 @@ REGISTRY = {
     "gl2": dict(repo="fastino/gliner2-privacy-filter-PII-multi", rev="bb79244e189b0b5ae62b0abe00922b5931800864",
                 kind="gliner2", person=["person"], threshold=0.5, group="multi-pii"),
     # --- 일반 한국어 개체명 (참고) ---
-    "jiyo": dict(repo="jiyobang/kor-naver-ner-name", rev="090abf8b67f3cb60c1343163c8d82e6fabae34a6", kind="tc",
-                 person=["PER"], group="ko-ner"),
+    "jiyo": dict(repo="jiyobang/kor-naver-ner-name", rev="090abf8b67f3cb60c1343163c8d82e6fabae34a6", kind="onnx",
+                 file="onnx/model.onnx", person=["PER"], join_same=True, group="ko-ner"),
+    # 가중치는 ONNX(fp32)만 있음. 낱말 조각마다 B-PER 을 붙이므로(I- 없음) 붙은 같은 종류를 하나로 잇는다
     "kpf": dict(repo="KPF/KPF-bert-ner", rev="efff871f686098933bf76d699c437c3f53abc19e", kind="tc",
                 id2label={96: "B-PS_NAME", 246: "I-PS_NAME"}, pre="space_dash", person=["PS_NAME"], group="ko-ner"),
     # --- 생성형 (정답 줄만 판단) ---
@@ -340,7 +341,7 @@ class Onnx(_Base):
             feed["token_type_ids"] = feed["input_ids"] * 0
         ids = self.sess.run(None, feed)[0].argmax(-1).tolist()
         return [spans_from_labels(t, offs[j], [self.id2.get(x, "O") for x in ids[j]], set(self.cfg["person"]),
-                                  self.cfg.get("merge")) for j, t in enumerate(b)]
+                                  self.cfg.get("merge"), join_same=self.cfg.get("join_same")) for j, t in enumerate(b)]
 
 
 class SchiftAx(_Base):
