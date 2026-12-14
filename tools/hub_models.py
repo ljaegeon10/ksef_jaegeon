@@ -274,11 +274,14 @@ def load(key, device="cpu"):
 
 def purge(key):
     """이 모델의 허깅페이스 캐시를 지운다 (PC 디스크 절약용, --purge 일 때만)."""
-    import shutil
-    from huggingface_hub import constants
-    d = os.path.join(constants.HF_HUB_CACHE, "models--" + REGISTRY[key]["repo"].replace("/", "--"))
-    if os.path.isdir(d):
-        shutil.rmtree(d, ignore_errors=True)
+    from huggingface_hub import scan_cache_dir
+    try:
+        info = scan_cache_dir()
+        revs = [r.commit_hash for repo in info.repos if repo.repo_id == REGISTRY[key]["repo"] for r in repo.revisions]
+        if revs:
+            info.delete_revisions(*revs).execute()  # 공유 blobs 까지 지움 (폴더만 지우면 가중치가 남음)
+    except Exception as e:  # noqa: BLE001
+        print(f"(캐시 지우기 실패: {key} {type(e).__name__})", flush=True)
 
 
 def keys(spec):
