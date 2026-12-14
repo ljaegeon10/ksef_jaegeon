@@ -100,8 +100,14 @@ def strata_report(G, P, w, flag, n_boot, seed=0):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--ours", required=True, help="이름=폴더 를 쉼표로. 첫 모델이 비교 기준")
+    ap.add_argument("--ours", default="", help="이름=폴더 를 쉼표로. 첫 모델이 비교 기준 (없으면 첫 공개 모델 행이 기준)")
     ap.add_argument("--hub", default="", help="공개 모델 이름=허브id 를 쉼표로")
+    ap.add_argument("--hub-reg", default="", help="tools/hub_models.py 에 등록된 공개 모델 키를 쉼표로, 또는 all / group:ko-pii+paper "
+                    "(커밋 고정, 표지 꼴 자동 처리). 불러오기에 실패한 모델은 건너뛰고 이유를 남긴다")
+    ap.add_argument("--purge", action="store_true", help="--hub-reg 모델을 잰 뒤 그 모델의 허깅페이스 캐시를 지운다 (디스크 절약)")
+    ap.add_argument("--room-only", action="store_true", help="공개 모델은 '+ 대화 단위 판단' 행만 표에 남긴다 (행이 많을 때)")
+    ap.add_argument("--boot-room", action="store_true", help="부트스트랩은 기준 행과 '+ 대화 단위 판단' 행만 (논문 표 5와 같은 비교, 시간 절약)")
+    ap.add_argument("--boot-max-lines", type=int, default=0, help="정답 줄이 이보다 많은 세트는 부트스트랩을 건너뜀 (0 = 모두)")
     ap.add_argument("--avg", default="", help="확률 평균 결합: 행이름=모델+모델+... 을 쉼표로 (모델 이름은 --pool 의 것)")
     ap.add_argument("--pool", default="", help="--avg 에 쓰는 모델 이름=폴더 를 쉼표로")
     ap.add_argument("--avg-thresh", type=float, default=0.5)
@@ -151,7 +157,7 @@ def main():
         if device.startswith("cuda"):
             torch.cuda.empty_cache()
         print(f"계산: {key}", flush=True)
-    ref = next(iter(preds))
+    ref = next(iter(preds), None)
     pool = dict(x.split("=", 1) for x in a.pool.split(",") if x)
     for item in [x for x in a.avg.split(",") if x]:
         lab, members = item.split("=", 1)
@@ -190,6 +196,49 @@ def main():
         if device.startswith("cuda"):
             torch.cuda.empty_cache()
         print(f"계산: {k1}", flush=True)
+    meta = {}
+    if a.hub_reg:
+        import time
+        import hub_models as HM
+        for key in HM.keys(a.hub_reg):
+            cfg = HM.REGISTRY[key]
+            t0 = time.time()
+            try:
+                hub = HM.load(key, device)
+            except Exception as e:  # noqa: BLE001  모델 하나가 실패해도 나머지는 잰다
+                meta[key] = {"repo": cfg["repo"], "error": f"{type(e).__name__}: {str(e)[:300]}"}
+                print(f"실패: {key} ({cfg['repo']}) {meta[key]['error']}", flush=True)
+                if a.purge:
+                    HM.purge(key)
+                continue
+            t1 = time.time()
+            k1, k2 = f"{key} (공개)", f"{key} (공개) + 대화 단위 판단"
+            preds[k1], preds[k2] = {}, {}
+            n = 0
+            try:
+                for d, corpus in corpora.items():
+                    P = [post(t, sp) for t, sp in zip(corpus, hub.predict(corpus))]
+                    preds[k1][d] = P
+                    preds[k2][d] = room(corpus, P, prop, drop)
+                    n += len(corpus)
+            except Exception as e:  # noqa: BLE001
+                preds.pop(k1), preds.pop(k2)
+                meta[key] = {"repo": cfg["repo"], "error": f"{type(e).__name__}: {str(e)[:300]}"}
+                print(f"실패: {key} ({cfg['repo']}) {meta[key]['error']}", flush=True)
+            else:
+                meta[key] = {"repo": cfg["repo"], "group": cfg["group"], "load_s": round(t1 - t0, 1),
+                             "ms_per_line": round(1000 * (time.time() - t1) / max(1, n), 2), "lines": n}
+                print(f"계산: {k1}  ({n}줄, 줄당 {meta[key]['ms_per_line']} ms, {device})", flush=True)
+            del hub
+            if device.startswith("cuda"):
+                torch.cuda.empty_cache()
+            if a.purge:
+                HM.purge(key)
+        if a.room_only:
+            for k in [k for k in preds if k.endswith("(공개)") and k.split(" ")[0] in meta]:
+                preds.pop(k)
+    if ref is None:
+        ref = next(iter(preds))
 
     lex = None
     if a.nikl_sub:
@@ -217,7 +266,9 @@ def main():
         EG.WEIGHTS = wts
         res = {k: score(G, P[k]) for k in keys}
         EG.WEIGHTS = None
-        ci, diff = bootstrap(G, P, a.bootstrap) if a.bootstrap else ({}, {})
+        bk = [k for k in keys if k == ref or not a.boot_room or "대화 단위 판단" in k]
+        do_boot = a.bootstrap and (not a.boot_max_lines or len(L) <= a.boot_max_lines)
+        ci, diff = bootstrap(G, {k: P[k] for k in bk}, a.bootstrap) if do_boot else ({}, {})
         print(f"\n===== {name}: 줄 {len(L)}개, 정답 이름 {sum(map(len, G))}개 =====")
         if wts is not None:
             print(f"  층별 보정 ({strata[name]}): 표본 한 줄이 대표하는 전체 줄 수 {min(wts):.1f} ~ {max(wts):.1f}")
@@ -258,6 +309,13 @@ def main():
                                   for grp in ("있음", "없음"))
                 print(f"    {k:<{w}}  {cells}")
                 out[name][k]["by_corpus"] = {f"{g_}_{x}": c[g_, x] for g_ in ("있음", "없음") for x in ("정답", "맞힘")}
+    if meta:
+        out["_hub_meta"] = meta
+        bad = {k: v["error"] for k, v in meta.items() if "error" in v}
+        if bad:
+            print(f"\n불러오지 못한 공개 모델 {len(bad)}개:")
+            for k, v in bad.items():
+                print(f"  {k}: {v}")
     if a.out:
         os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
         json.dump(out, open(a.out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)

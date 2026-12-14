@@ -1075,6 +1075,46 @@ def main():
             cmd += ["--nikl-sub", EX + r"\nikl2020_sub.jsonl"]
         open(os.path.join(ROOT, "eval_final_compare.log"), "w", encoding="utf-8").close()
         run(cmd, "eval_final_compare")
+    elif job == "allpub":  # 공개된 한국어 개인정보(인명) 탐지 모델 '전부'를 최종 구성(M8)과 같은 처리로 비교. 측정만, 고르지 않음
+        # 모델 목록·커밋은 tools/hub_models.py 에 고정. 불러오지 못한 모델은 건너뛰고 이유를 남긴다. 출력은 숫자뿐.
+        if step == "check":  # 버전과 등록된 모델 수만 본다 (받지 않음)
+            import importlib
+            for m in ("torch", "transformers", "huggingface_hub", "onnxruntime", "gliner", "gliner2", "sentencepiece"):
+                try:
+                    print(f"{m:<16} {importlib.import_module(m).__version__}")
+                except Exception as e:  # noqa: BLE001
+                    print(f"{m:<16} 없음 ({type(e).__name__})")
+            run(["tools/hub_models.py", "--list"], "allpub_check")
+        elif step == "run":  # 11개 세트 (연구 대화방 R1~R3, 공개 대화 P1~P3, KLUE, 문서, 안내문, SNS, 블로그)
+            need("ner_v16_distill/config.json")
+            pub = D + r"\public_eval"
+            sets = [f"R1={D}\\ksef_clean|{D}\\gold\\gold.json|all", f"R2={D}\\ksef_clean|{D}\\gold3\\gold.json|all",
+                    f"R3={D}\\ksef_clean|{D}\\gold4\\gold.json|all",
+                    f"P1={D}\\ext_kakao|{D}\\ext_gold\\gold.json|all", f"P2={D}\\ext_kakao|{D}\\ext_gold2\\gold.json|all",
+                    f"P3={D}\\ext_kakao|{D}\\ext_gold3\\gold.json|all"]
+            sets += [f"{t}={os.path.join(pub, k)}|{os.path.join(pub, k, 'gold.json')}|all"
+                     for k, t in (("klue", "KLUE"), ("schift", "문서"), ("townboy", "안내문"), ("nikl_sns", "SNS"), ("nikl_blog", "블로그"))]
+            sets = [x for x in sets if os.path.exists(x.split("|")[1])]
+            keys_ = sys.argv[3] if len(sys.argv) > 3 else "all"
+            open(os.path.join(ROOT, "eval_allpub.log"), "w", encoding="utf-8").close()
+            run(["tools/final_compare.py", "--ours", "v16=./ner_v16_distill", "--hub-reg", keys_, "--sets", ",".join(sets),
+                 "--bootstrap", "2000", "--boot-room", "--boot-max-lines", "1000",
+                 "--out", os.path.join(ROOT, "results", "allpub_compare.json")], "eval_allpub")
+        elif step == "speed":  # CPU 만으로 속도 (합성 채팅 문장 1,000개, 양자화 없음). 다 재면 받은 모델 캐시를 지운다
+            need("ner_v16_distill/config.json")
+            os.environ["CUDA_VISIBLE_DEVICES"] = ""
+            keys_ = sys.argv[3] if len(sys.argv) > 3 else "all"
+            open(os.path.join(ROOT, "eval_allpub_speed.log"), "w", encoding="utf-8").close()
+            run(["tools/speed_hub.py", "--ours", "m8=./ner_v16_distill", "--hub-reg", keys_, "--threads", "4", "--purge",
+                 "--out", os.path.join(ROOT, "results", "allpub_speed.json")], "eval_allpub_speed")
+        elif step == "clean":  # 받은 공개 모델 캐시만 지운다 (우리 모델·데이터는 건드리지 않음)
+            sys.path.insert(0, os.path.join(ROOT, "tools"))
+            import hub_models as HM
+            for k in HM.REGISTRY:
+                HM.purge(k)
+            print("공개 모델 캐시를 지웠습니다.")
+        else:
+            raise SystemExit("사용법: steps.py allpub check | run [키,키,...] | speed [키,...] | clean")
     elif job == "strata":  # 정답 세트의 층별 가중 보정 (이름 든 줄을 많이 뽑은 영향을 되돌림). 측정만, 고르지 않음
         sets6 = [f"R1={D}\\ksef_clean|{D}\\gold\\gold.json", f"R2={D}\\ksef_clean|{D}\\gold3\\gold.json",
                  f"R3={D}\\ksef_clean|{D}\\gold4\\gold.json", f"P1={D}\\ext_kakao|{D}\\ext_gold\\gold.json",
