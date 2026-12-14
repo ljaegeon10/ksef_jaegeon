@@ -33,6 +33,18 @@ def now():
     return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _tolerant_stdout():
+    """출력을 파일로 돌리면 Windows 는 cp949 로 잡는다. 진행 막대(█) 같은 글자에서 멈추지 않게 '?' 로 바꿔 쓴다."""
+    for st in (sys.stdout, sys.stderr):
+        try:
+            st.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
+_tolerant_stdout()
+
+
 def run(args, log, show=True):
     """명령 하나를 돌려 화면과 로그에 함께 남긴다. -> 종료 코드."""
     cmd = [PY] + args if args[0].endswith(".py") else args
