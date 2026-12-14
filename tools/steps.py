@@ -1096,10 +1096,13 @@ def main():
                      for k, t in (("klue", "KLUE"), ("schift", "문서"), ("townboy", "안내문"), ("nikl_sns", "SNS"), ("nikl_blog", "블로그"))]
             sets = [x for x in sets if os.path.exists(x.split("|")[1])]
             keys_ = sys.argv[3] if len(sys.argv) > 3 else "all"
+            os.makedirs(os.path.join(ROOT, "results"), exist_ok=True)
             open(os.path.join(ROOT, "eval_allpub.log"), "w", encoding="utf-8").close()
+            # --purge: 모델 하나를 재고 나면 그 모델 캐시를 지운다 (모두 받으면 약 50GB)
             run(["tools/final_compare.py", "--ours", "v16=./ner_v16_distill", "--hub-reg", keys_, "--sets", ",".join(sets),
-                 "--bootstrap", "2000", "--boot-room", "--boot-max-lines", "1000",
+                 "--bootstrap", "2000", "--boot-room", "--boot-max-lines", "1000", "--purge",
                  "--out", os.path.join(ROOT, "results", "allpub_compare.json")], "eval_allpub")
+            run(["tools/allpub_table.py"], "eval_allpub")
         elif step == "speed":  # CPU 만으로 속도 (합성 채팅 문장 1,000개, 양자화 없음). 다 재면 받은 모델 캐시를 지운다
             need("ner_v16_distill/config.json")
             os.environ["CUDA_VISIBLE_DEVICES"] = ""
