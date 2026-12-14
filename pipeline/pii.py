@@ -21,6 +21,24 @@ def has_final(ch):
     o = ord(ch) - 0xAC00
     return 0 <= o < 11172 and o % 28 != 0
 
+
+def final_class(ch):
+    """끝 음절의 받침 종류: 0 = 받침 없음, 1 = ㄹ 받침, 2 = 그 밖의 받침.
+
+    대부분의 조사(이/가, 을/를, 은/는, 아/야)는 받침 유무만 보면 되지만, 부사격 조사 '(으)로'는
+    ㄹ 받침 뒤에서 받침이 없을 때처럼 '로'가 붙는다('하늘로', '민수로' / '지연으로').
+    그래서 ㄹ 받침을 따로 나누어야 '하늘로'가 '지연로'처럼 어색해지지 않는다.
+    """
+    o = ord(ch) - 0xAC00
+    if not (0 <= o < 11172) or o % 28 == 0:
+        return 0
+    return 1 if o % 28 == 8 else 2
+
+
+# v3 에서 같은 받침 종류의 가명이 모자랄 때 넘어갈 순서. 가장 많은 조사가 그대로 맞는 쪽부터.
+# ㄹ -> 그 밖의 받침(이/가·을/를 등 유지) -> 받침 없음(로 유지) / 그 밖의 받침 -> ㄹ -> 받침 없음 / 받침 없음 -> ㄹ(로 유지) -> 그 밖의 받침
+FINAL_FALLBACK = {0: (0, 1, 2), 1: (1, 2, 0), 2: (2, 1, 0)}
+
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 RRN_RE = re.compile(r"(?<!\d)\d{6}-?[1-4]\d{6}(?!\d)")
 # 전화번호. 휴대전화(01X)는 구분자가 없어도 잡고, 유선·인터넷 전화(02, 031~064, 070, 050X, 080)는 구분자(-, ., 공백)가 있을 때만 잡는다
@@ -173,6 +191,9 @@ class Pseudonymizer:
           v1: 합성 실험용. 합성 실명 음절(R1, R2)을 뺀 음절로 가명을 만들고, 이름 전체를 통째로 매핑.
           v2: 실제 데이터용. ① 흔한 이름 음절로 자연스러운 가명 ② 끝 글자 받침 유무를 원본과 맞춰 조사(아/야, 이/가)
               유지 ③ '김민수'는 성+이름으로 나눠 매핑해 '민수'와 같은 이름 가명을 공유(같은 사람의 호칭 일관성).
+              논문의 언어 모델 검증 데이터와 가명 4,000개 시험은 이 방식으로 만들었다.
+          v3: v2 + 받침 유무 대신 받침 종류(없음 / ㄹ / 그 밖)를 맞춘다. ㄹ 받침 뒤에 '(으)로'가 '로'로 붙는
+              것까지 지켜 '하늘로' 같은 문장도 자연스럽게 남는다. 라이브러리(deid_api)의 기본값.
         """
         self.secret = secret
         self.style = style
@@ -195,8 +216,16 @@ class Pseudonymizer:
         self.pools = {}
         for n, words in pools.items():
             rng.shuffle(words)
-            for fin in (False, True):
-                self.pools[(n, fin)] = [w for w in words if has_final(w[-1]) == fin]
+            if style == "v3":
+                for c in (0, 1, 2):
+                    self.pools[(n, c)] = [w for w in words if final_class(w[-1]) == c]
+            else:
+                for fin in (False, True):
+                    self.pools[(n, fin)] = [w for w in words if has_final(w[-1]) == fin]
+
+    def _final(self, ch):
+        """가명 사전을 나누는 기준: v3 은 받침 종류, v2 는 받침 유무."""
+        return final_class(ch) if self.style == "v3" else has_final(ch)
 
     def key(self, etype, value):
         return hmac.new(self.secret, f"{etype}||{value}".encode(), hashlib.sha256).hexdigest()
@@ -229,7 +258,7 @@ class Pseudonymizer:
                 if out not in self.used and out not in self.forbidden:
                     break
             else:
-                out = self._pick(k, [self.pools[(3, has_final(value[-1]))]])
+                out = self._pick(k, [self.pools[(3, self._final(value[-1]))]])
             self.used.add(out)
         else:
             out = self._given(value)
@@ -242,8 +271,11 @@ class Pseudonymizer:
         if k in self.table:
             return self.table[k]
         n = min(max(len(value), 1), 3)
-        fin = has_final(value[-1])
-        order = [(m, fin) for m in range(n, 4)] + [(m, not fin) for m in range(n, 4)]
+        if self.style == "v3":
+            order = [(m, c) for c in FINAL_FALLBACK[final_class(value[-1])] for m in range(n, 4)]
+        else:
+            fin = has_final(value[-1])
+            order = [(m, fin) for m in range(n, 4)] + [(m, not fin) for m in range(n, 4)]
         out = self._pick(k, [self.pools[o] for o in order])
         self.table[k] = out
         return out

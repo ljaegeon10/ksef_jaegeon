@@ -112,7 +112,7 @@ class Deidentifier:
         lines = list(lines)
         found = self.find(lines)
         names = {t[s:e] for t, sp in zip(lines, found) for s, e, lab in sp if lab == "PER"}
-        ps = Pseudonymizer(secret, names, "v2")
+        ps = Pseudonymizer(secret, names, "v3")  # v3: 받침 종류(없음/ㄹ/그 밖)까지 맞춰 '(으)로'도 자연스럽게
         res = []
         for t, sp in zip(lines, found):
             o, last = [], 0
