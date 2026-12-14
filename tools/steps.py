@@ -1109,12 +1109,17 @@ def main():
             sets = [x for x in sets if os.path.exists(x.split("|")[1])]
             keys_ = sys.argv[3] if len(sys.argv) > 3 else "all"
             os.makedirs(os.path.join(ROOT, "results"), exist_ok=True)
-            open(os.path.join(ROOT, "eval_allpub.log"), "w", encoding="utf-8").close()
+            if keys_ == "all":  # 전체 측정: 결과와 로그를 새로 쓴다
+                out, log = os.path.join(ROOT, "results", "allpub_compare.json"), "eval_allpub"
+                open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
+            else:  # 일부만 다시 잼: 전체 결과를 덮지 않고 따로 저장, 로그는 이어 쓴다. 표는 둘을 합쳐 낸다
+                stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+                out, log = os.path.join(ROOT, "results", f"allpub_compare_{stamp}.json"), "eval_allpub_more"
             # --purge: 모델 하나를 재고 나면 그 모델 캐시를 지운다 (모두 받으면 약 50GB)
-            run(["tools/final_compare.py", "--ours", "v16=./ner_v16_distill", "--hub-reg", keys_, "--sets", ",".join(sets),
-                 "--bootstrap", "2000", "--boot-room", "--boot-max-lines", "1000", "--purge",
-                 "--out", os.path.join(ROOT, "results", "allpub_compare.json")], "eval_allpub")
-            run(["tools/allpub_table.py"], "eval_allpub")
+            rc = run(["tools/final_compare.py", "--ours", "v16=./ner_v16_distill", "--hub-reg", keys_, "--sets", ",".join(sets),
+                      "--bootstrap", "2000", "--boot-room", "--boot-max-lines", "1000", "--purge", "--out", out], log)
+            if rc == 0:
+                run(["tools/allpub_table.py"], log)
         elif step == "speed":  # CPU 만으로 속도 (합성 채팅 문장 1,000개, 양자화 없음). 다 재면 받은 모델 캐시를 지운다
             need("ner_v16_distill/config.json")
             os.environ["CUDA_VISIBLE_DEVICES"] = ""
