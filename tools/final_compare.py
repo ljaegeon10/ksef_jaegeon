@@ -215,14 +215,24 @@ def main():
             k1, k2 = f"{key} (공개)", f"{key} (공개) + 대화 단위 판단"
             preds[k1], preds[k2] = {}, {}
             n = 0
+            only = getattr(hub, "lines_only", False)  # 생성형: 정답 줄만 판단, 대화 단위 판단 행은 만들지 않음
             try:
                 for d, corpus in corpora.items():
-                    P = [post(t, sp) for t, sp in zip(corpus, hub.predict(corpus))]
+                    if only:
+                        need_i = sorted({i for _, dd, _, idx, _ in sets if dd == d for i in idx})
+                        got = dict(zip(need_i, hub.predict([corpus[i] for i in need_i])))
+                        P = [post(corpus[i], got[i]) if i in got else [] for i in range(len(corpus))]
+                        n += len(need_i)
+                    else:
+                        P = [post(t, sp) for t, sp in zip(corpus, hub.predict(corpus))]
+                        n += len(corpus)
                     preds[k1][d] = P
-                    preds[k2][d] = room(corpus, P, prop, drop)
-                    n += len(corpus)
+                    if not only:
+                        preds[k2][d] = room(corpus, P, prop, drop)
+                if only:
+                    preds.pop(k2)
             except Exception as e:  # noqa: BLE001
-                preds.pop(k1), preds.pop(k2)
+                preds.pop(k1, None), preds.pop(k2, None)
                 meta[key] = {"repo": cfg["repo"], "error": f"{type(e).__name__}: {str(e)[:300]}"}
                 print(f"실패: {key} ({cfg['repo']}) {meta[key]['error']}", flush=True)
             else:
@@ -235,7 +245,8 @@ def main():
             if a.purge:
                 HM.purge(key)
         if a.room_only:
-            for k in [k for k in preds if k.endswith("(공개)") and k.split(" ")[0] in meta]:
+            for k in [k for k in preds if k.endswith("(공개)") and k.split(" ")[0] in meta
+                      and f"{k} + 대화 단위 판단" in preds]:
                 preds.pop(k)
     if ref is None:
         ref = next(iter(preds))
@@ -266,7 +277,8 @@ def main():
         EG.WEIGHTS = wts
         res = {k: score(G, P[k]) for k in keys}
         EG.WEIGHTS = None
-        bk = [k for k in keys if k == ref or not a.boot_room or "대화 단위 판단" in k]
+        bk = [k for k in keys if k == ref or not a.boot_room or "대화 단위 판단" in k
+              or (k.endswith("(공개)") and f"{k} + 대화 단위 판단" not in P)]
         do_boot = a.bootstrap and (not a.boot_max_lines or len(L) <= a.boot_max_lines)
         ci, diff = bootstrap(G, {k: P[k] for k in bk}, a.bootstrap) if do_boot else ({}, {})
         print(f"\n===== {name}: 줄 {len(L)}개, 정답 이름 {sum(map(len, G))}개 =====")
