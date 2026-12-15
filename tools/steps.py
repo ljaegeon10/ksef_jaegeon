@@ -1109,15 +1109,27 @@ def main():
             sets = [x for x in sets if os.path.exists(x.split("|")[1])]
             keys_ = sys.argv[3] if len(sys.argv) > 3 else "all"
             os.makedirs(os.path.join(ROOT, "results"), exist_ok=True)
+            base = ["tools/final_compare.py", "--ours", "v16=./ner_v16_distill", "--sets", ",".join(sets),
+                    "--bootstrap", "2000", "--boot-room", "--boot-max-lines", "1000", "--purge"]  # --purge: 잰 모델 캐시는 지움
             if keys_ == "all":  # 전체 측정: 결과와 로그를 새로 쓴다
-                out, log = os.path.join(ROOT, "results", "allpub_compare.json"), "eval_allpub"
+                log = "eval_allpub"
                 open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
-            else:  # 일부만 다시 잼: 전체 결과를 덮지 않고 따로 저장, 로그는 이어 쓴다. 표는 둘을 합쳐 낸다
+                rc = run(base + ["--hub-reg", keys_, "--out", os.path.join(ROOT, "results", "allpub_compare.json")], log)
+            else:  # 일부만 다시 잼: 모델마다 따로 실행해 하나가 비정상 종료해도 나머지는 잰다. 전체 결과는 덮지 않는다
+                sys.path.insert(0, os.path.join(ROOT, "tools"))
+                import hub_models as HM
+                import json as _json
                 stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-                out, log = os.path.join(ROOT, "results", f"allpub_compare_{stamp}.json"), "eval_allpub_more"
-            # --purge: 모델 하나를 재고 나면 그 모델 캐시를 지운다 (모두 받으면 약 50GB)
-            rc = run(["tools/final_compare.py", "--ours", "v16=./ner_v16_distill", "--hub-reg", keys_, "--sets", ",".join(sets),
-                      "--bootstrap", "2000", "--boot-room", "--boot-max-lines", "1000", "--purge", "--out", out], log)
+                log, rc = "eval_allpub_more", 0
+                cache = os.path.join(ROOT, "results", "allpub_ours_cache.json")  # M8 예측(글자 위치만), 한 번만 계산
+                for k in HM.keys(keys_):
+                    out = os.path.join(ROOT, "results", f"allpub_compare_{stamp}_{k}.json")
+                    rk = run(base + ["--hub-reg", k, "--ours-cache", cache, "--out", out], log)
+                    if rk != 0 and not os.path.exists(out):
+                        msg = f"측정 프로세스가 비정상 종료 (종료 코드 {rk}, 자세한 내용은 {log}.log)"
+                        _json.dump({"_hub_meta": {k: {"repo": HM.REGISTRY[k]["repo"], "error": msg}}},
+                                  open(out, "w", encoding="utf-8"), ensure_ascii=False)
+                        print(f"실패: {k} {msg}", flush=True)
             if rc == 0:
                 run(["tools/allpub_table.py"], log)
         elif step == "speed":  # CPU 만으로 속도 (합성 채팅 문장 1,000개, 양자화 없음). 다 재면 받은 모델 캐시를 지운다
