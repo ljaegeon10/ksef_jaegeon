@@ -121,6 +121,8 @@ def main():
     ap.add_argument("--strata-boot", type=int, default=2000, help="가중 점수의 95%% 구간을 낼 층별 부트스트랩 횟수 (0 = 안 함)")
     ap.add_argument("--bootstrap", type=int, default=2000)
     ap.add_argument("--out", default=None)
+    ap.add_argument("--ours-cache", default=None,
+                    help="우리 모델 예측(줄마다 글자 위치만)을 저장·재사용할 파일. 세트·설정이 같을 때만 다시 쓴다 (모델별로 나눠 잴 때)")
     ap.add_argument("--device", default=None)
     a = ap.parse_args()
     prop = (int(a.prop.split(":")[0]), float(a.prop.split(":")[1]))
@@ -140,6 +142,14 @@ def main():
 
     preds = {}  # 행 이름 -> {원문 묶음: 줄마다 구간}
     ours = [x.split("=", 1) for x in a.ours.split(",") if x]
+    sig = json.dumps([a.ours, a.thresh, a.prop, a.drop, {d: len(c) for d, c in corpora.items()}], ensure_ascii=False)
+    if a.ours_cache and os.path.exists(a.ours_cache):
+        cache = json.load(open(a.ours_cache, encoding="utf-8"))
+        if cache.get("sig") == sig:
+            for key, per in cache["preds"].items():
+                preds[key] = {d: [[tuple(x) for x in sp] for sp in P] for d, P in per.items()}
+                print(f"저장해 둔 예측 사용: {key}", flush=True)
+            ours = []
     for lab, path in ours:
         path, person = split_spec(path)
         if not os.path.exists(os.path.join(path, "config.json")):
@@ -157,6 +167,8 @@ def main():
         if device.startswith("cuda"):
             torch.cuda.empty_cache()
         print(f"계산: {key}", flush=True)
+    if a.ours_cache and ours and preds:
+        json.dump({"sig": sig, "preds": preds}, open(a.ours_cache, "w", encoding="utf-8"))
     ref = next(iter(preds), None)
     pool = dict(x.split("=", 1) for x in a.pool.split(",") if x)
     for item in [x for x in a.avg.split(",") if x]:

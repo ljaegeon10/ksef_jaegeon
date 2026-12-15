@@ -47,7 +47,11 @@ REGISTRY = {
     "thaki": dict(repo="ThakiCloud/Thaki-KoPII-Guard-v1", rev="bbcb56c2919efc91c67cd89bfcff389beaa12f08", kind="tc",
                   person=["PERSON"], group="ko-pii"),
     "thaki2": dict(repo="ThakiCloud/Thaki-PII-NER-KoEn-v2-Preview", rev="9b4162364498a1f49bd94b3d442fc61c4dcd4f07", kind="tc",
-                   person=["PERSON"], group="ko-pii"),
+                   person=["PERSON"], group="ko-pii",
+                   # 저장소에 토크나이저가 없음: 설명서대로 mmBERT-base 고정 커밋에서 받고, 설명서 규칙(eager, 점수 0.5,
+                   # 공백만 사이에 둔 같은 종류는 하나로)을 따른다
+                   tok=("jhu-clsp/mmBERT-base", "c5955035435e2bf121cde7f3c8863ef52ff35d82"), attn="eager",
+                   min_score=0.5, join_ws=True),
     "amoeba": dict(repo="amoeba04/koelectra-small-v3-privacy-ner", rev="9f4e2fd9e35b12bcdb5fc334ac31be4399cb4281", kind="tc",
                    person=["PER"], group="ko-pii"),
     "aton": dict(repo="atonlee/koelectra-ko-pii-ner", rev="1e75c01e707232401883cf364151bbe2e560c708", kind="tc",
@@ -162,22 +166,25 @@ def parse_label(name):
     return "", name
 
 
-def merge_kinds(text, spans, merge=False, join_same=False):
+def merge_kinds(text, spans, merge=False, join_same=False, join_ws=False):
     """[(s, e, 종류)] -> [(s, e)]. merge: 붙어 있는 성+이름(종류가 다름, 공백 하나까지)을 합친다.
-    join_same: B 표지만 있는 모델처럼 같은 종류가 빈틈없이 붙어 나오면 합친다."""
+    join_same: B 표지만 있는 모델처럼 같은 종류가 빈틈없이 붙어 나오면 합친다.
+    join_ws: 같은 종류 사이에 공백만 있으면 합친다 (thaki2 설명서의 merge_adjacent_types)."""
     out = []
     for s, e, k in sorted(spans):
         if out:
             ps, pe, pk = out[-1]
             gap = text[pe:s]
-            if (merge and k != pk and s - pe <= 1 and not gap.strip()) or (join_same and k == pk and s == pe):
+            if ((merge and k != pk and s - pe <= 1 and not gap.strip()) or (join_same and k == pk and s == pe)
+                    or (join_ws and k == pk and not gap.strip())):
                 out[-1] = (ps, e, k)
                 continue
         out.append((s, e, k))
     return [(s, e) for s, e, _ in out]
 
 
-def spans_from_labels(text, offs, labels, person, merge=False, scores=None, min_score=None, join_same=False):
+def spans_from_labels(text, offs, labels, person, merge=False, scores=None, min_score=None, join_same=False,
+                      join_ws=False):
     """토큰마다 표지 이름 -> 사람 이름 글자 구간. eval_gold.HubTagger 와 같은 규칙에 '성+이름 합치기'와 점수 기준만 더함.
     점수 = 구간 토큰들의 (고른 표지) 확률 평균 (transformers pipeline 'simple' 과 같은 방식)."""
     spans, cur = [], None
@@ -204,7 +211,17 @@ def spans_from_labels(text, offs, labels, person, merge=False, scores=None, min_
         spans.append(cur)
     if min_score is not None:
         spans = [x for x in spans if sum(x[3]) / len(x[3]) >= min_score]
-    return merge_kinds(text, [(s, e, k) for s, e, k, _ in spans], merge, join_same)
+    # 토크나이저가 앞 공백까지 토큰 구간에 넣는 모델(o200k·Gemma·ModernBERT 계열)이 있어 양 끝 공백을 걷어낸다.
+    # 합친 뒤에 걷으므로 final_compare 의 post(앞뒤 공백 제거)를 거친 결과는 전과 같다.
+    out = []
+    for s0, e0 in merge_kinds(text, [(s, e, k) for s, e, k, _ in spans], merge, join_same, join_ws):
+        while s0 < e0 and text[s0].isspace():
+            s0 += 1
+        while e0 > s0 and text[e0 - 1].isspace():
+            e0 -= 1
+        if s0 < e0:
+            out.append((s0, e0))
+    return out
 
 
 def bioes_viterbi(logp, labels):
@@ -260,10 +277,14 @@ class TokenClf(_Base):
         kw = dict(revision=cfg["rev"])
         if cfg.get("subfolder"):
             kw["subfolder"] = cfg["subfolder"]
-        self.tok = AutoTokenizer.from_pretrained(cfg["repo"], **kw)
+        if cfg.get("tok"):  # 토크나이저를 다른 저장소(고정 커밋)에서 받는 모델
+            self.tok = AutoTokenizer.from_pretrained(cfg["tok"][0], revision=cfg["tok"][1])
+        else:
+            self.tok = AutoTokenizer.from_pretrained(cfg["repo"], **kw)
         if not self.tok.is_fast:
             raise RuntimeError("빠른 토크나이저(offset 지원)가 없습니다")
-        self.model = AutoModelForTokenClassification.from_pretrained(cfg["repo"], **kw).to(device).eval()
+        mkw = dict(kw, attn_implementation=cfg["attn"]) if cfg.get("attn") else kw
+        self.model = AutoModelForTokenClassification.from_pretrained(cfg["repo"], **mkw).to(device).eval()
         self.id2 = {int(k): v for k, v in self.model.config.id2label.items()}
         self.id2.update({int(k): v for k, v in (cfg.get("id2label") or {}).items()})
         self.names = [self.id2.get(i, "O") for i in range(len(self.id2))]
@@ -294,7 +315,7 @@ class TokenClf(_Base):
                 ids = logp[j].argmax(-1).tolist()
             sc = logp[j].exp().gather(-1, self.torch.tensor(ids)[:, None])[:, 0].tolist()
             out.append(spans_from_labels(t, offs[j], [self.names[x] for x in ids], set(cfg["person"]), cfg.get("merge"),
-                                         sc, cfg.get("min_score"), cfg.get("join_same")))
+                                         sc, cfg.get("min_score"), cfg.get("join_same"), cfg.get("join_ws")))
         return out
 
 
@@ -513,7 +534,8 @@ def purge(key):
     from huggingface_hub import scan_cache_dir
     try:
         info = scan_cache_dir()
-        revs = [r.commit_hash for repo in info.repos if repo.repo_id == REGISTRY[key]["repo"] for r in repo.revisions]
+        ids = {REGISTRY[key]["repo"]} | ({REGISTRY[key]["tok"][0]} if REGISTRY[key].get("tok") else set())
+        revs = [r.commit_hash for repo in info.repos if repo.repo_id in ids for r in repo.revisions]
         if revs:
             info.delete_revisions(*revs).execute()
     except Exception as e:  # noqa: BLE001
