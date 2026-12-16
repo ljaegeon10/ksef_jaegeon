@@ -175,6 +175,9 @@ def merge_kinds(text, spans, merge=False, join_same=False, join_ws=False):
         if out:
             ps, pe, pk = out[-1]
             gap = text[pe:s]
+            if s < pe:  # 같은 글자를 나눠 가진 구간 (바이트 단위 토크나이저): 하나로
+                out[-1] = (ps, max(pe, e), pk)
+                continue
             if ((merge and k != pk and s - pe <= 1 and not gap.strip()) or (join_same and k == pk and s == pe)
                     or (join_ws and k == pk and not gap.strip())):
                 out[-1] = (ps, e, k)
@@ -187,24 +190,32 @@ def spans_from_labels(text, offs, labels, person, merge=False, scores=None, min_
                       join_ws=False):
     """토큰마다 표지 이름 -> 사람 이름 글자 구간. eval_gold.HubTagger 와 같은 규칙에 '성+이름 합치기'와 점수 기준만 더함.
     점수 = 구간 토큰들의 (고른 표지) 확률 평균 (transformers pipeline 'simple' 과 같은 방식)."""
-    spans, cur = [], None
+    # 바이트 단위 토크나이저는 한글 한 글자를 여러 토큰으로 쪼개고, 그 토큰들이 같은 글자 위치를 가리킨다 (구간이 겹침).
+    # 한 글자를 둘로 나눌 수는 없으므로, 앞 토큰과 글자를 나눠 가진 토큰(inside)은 지금 구간을 끊거나 새로 열지 않는다.
+    # 토큰 구간이 겹치지 않는 토크나이저에서는 inside 가 늘 거짓이라 결과가 전과 같다.
+    spans, cur, prev_end = [], None, -1
     for j, ((s0, e0), lab) in enumerate(zip(offs, labels)):
         if e0 <= s0:
             continue
+        inside = s0 < prev_end
+        prev_end = max(prev_end, e0)
         pre, kind = parse_label(lab)
         sc = scores[j] if scores is not None else 1.0
         if kind in person:
-            if cur is None or pre in ("B", "S") or s0 - cur[1] > 1 or kind != cur[2]:
+            if cur is not None and inside and kind == cur[2]:
+                cur[1] = max(cur[1], e0)
+                cur[3].append(sc)
+            elif cur is None or pre in ("B", "S") or s0 - cur[1] > 1 or kind != cur[2]:
                 if cur:
                     spans.append(cur)
                 cur = [s0, e0, kind, [sc]]
             else:
                 cur[1] = e0
                 cur[3].append(sc)
-            if pre in ("E", "S"):
+            if pre in ("E", "S") and not inside:
                 spans.append(cur)
                 cur = None
-        elif cur:
+        elif cur and not inside:
             spans.append(cur)
             cur = None
     if cur:
