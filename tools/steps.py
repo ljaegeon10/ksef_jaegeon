@@ -1147,6 +1147,21 @@ def main():
             print("공개 모델 캐시를 지웠습니다.")
         else:
             raise SystemExit("사용법: steps.py allpub check | run [키,키,...] | speed [키,...] | clean")
+    elif job == "paperfix":  # 논문 보강용 숫자를 한 번에 (재기만 하고 고르지 않음, 숫자만 출력). 자세한 항목은 tools/paper_fix.py
+        if step not in ("numbers", "names", "int8"):
+            raise SystemExit("사용법: steps.py paperfix numbers | names [카카오톡 내보내기 파일·폴더] | int8")
+        log = "eval_paperfix_" + step
+        open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
+        cmd = ["tools/paper_fix.py", step]
+        if step != "numbers":
+            need("ner_v16_distill/config.json")
+        if step == "names" and len(sys.argv) > 3:  # 보낸 사람 이름 기준선 (이름은 어디에도 남기지 않고 수만 센다)
+            if not os.path.exists(sys.argv[3]):
+                raise SystemExit(f"{sys.argv[3]} 가 없습니다. 내보내기 파일이나 폴더의 경로를 확인하세요.")
+            cmd += ["--speakers", sys.argv[3]]
+        if step == "int8":  # CPU 만으로
+            os.environ["CUDA_VISIBLE_DEVICES"] = ""
+        run(cmd, log)
     elif job == "strata":  # 정답 세트의 층별 가중 보정 (이름 든 줄을 많이 뽑은 영향을 되돌림). 측정만, 고르지 않음
         sets6 = [f"R1={D}\\ksef_clean|{D}\\gold\\gold.json", f"R2={D}\\ksef_clean|{D}\\gold3\\gold.json",
                  f"R3={D}\\ksef_clean|{D}\\gold4\\gold.json", f"P1={D}\\ext_kakao|{D}\\ext_gold\\gold.json",
