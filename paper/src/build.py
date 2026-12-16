@@ -223,6 +223,8 @@ for kind, val in C.BODY:
             body.append(para(runs(val, sz=20, font="Cambria Math") + runs(f"        ({eq_no})", sz=20), jc="center", before=110, after=110, line=300))
         else:
             body.append(eq_block(val, eq_no))
+    elif kind == "small":  # 표 아래 긴 목록: 작은 글씨, 쪽을 넘어가도 됨
+        body.append(para(runs(val, sz=15, font=SANS), jc="left", before=0, after=100, line=240))
     elif kind == "li":
         body.append(para(runs(val), left=400, hanging=400, after=40))
     elif kind == "table":
