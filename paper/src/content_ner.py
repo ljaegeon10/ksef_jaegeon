@@ -265,7 +265,7 @@ REFD = {
     "nikl": "국립국어원, 모두의 말뭉치: 개체명 분석 말뭉치 2020 (버전 2.1), 국립국어원, https://kli.korean.go.kr, 2026년 11월.",
     "songys": "Youngsook Song, Chatbot_data_for_Korean v1.0, GitHub, 2018, https://github.com/songys/Chatbot_data, 2026년 11월.",
     "smilegate": "Seonghyun Kim, SmileStyle: Parallel Style-variant Corpus for Korean Multi-turn Chat Text Dataset, GitHub, 2022, https://github.com/smilegate-ai/korean_smile_style_dataset, 2026년 11월.",
-    "qwen": "Qwen Team, Qwen2.5 (Qwen2.5-0.5B, Qwen2.5-1.5B), Hugging Face, 2024, https://huggingface.co/Qwen/Qwen2.5-1.5B, 2026년 11월.",
+    "qwen": "An Yang 외 Qwen Team, Qwen2.5 Technical Report, *arXiv preprint*, arXiv:2412.15115, 2024.",
     "polyglot": "Hyunwoong Ko, Kichang Yang, Minho Ryu, Taekyoon Choi, Seungmu Yang, Jiwung Hyun, Sungho Park, Kyubyong Park, A Technical Report "
                 "for Polyglot-Ko: Open-Source Large-Scale Korean Language Models, *arXiv preprint*, arXiv:2306.02254, 2023.",
     "lora": "Edward J. Hu, Yelong Shen, Phillip Wallis, Zeyuan Allen-Zhu, Yuanzhi Li, Shean Wang, Lu Wang, Weizhu Chen, LoRA: Low-Rank "
