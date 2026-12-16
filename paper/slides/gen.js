@@ -281,17 +281,18 @@ function table(s, rows, o) {
   s.addChart(pres.charts.BAR, [{ name: "원본 (A)", labels: Lb, values: [28.8, 41.2, 43.7] },
                                 { name: "마스킹 (B)", labels: Lb, values: [0, 0, 0] },
                                 { name: "가명 치환 (C)", labels: Lb, values: [0, 0, 0] }],
-    Object.assign({}, CH, { x: 0.5, y: 1.85, w: 6.1, h: 3.95, barDir: "col", barGrouping: "clustered", barGapWidthPct: 50,
+    Object.assign({}, CH, { x: 0.5, y: 1.85, w: 6.1, h: 3.75, barDir: "col", barGrouping: "clustered", barGapWidthPct: 50,
       chartColors: [K.dk1, K.accent3, K.accent4], valAxisMinVal: 0, valAxisMaxVal: 50, valAxisMajorUnit: 10, valGridLine: grid(),
       showValue: true, dataLabelFormatCode: "0.0", dataLabelPosition: "outEnd", showLegend: true, legendPos: "b", objectName: "extract chart" }));
   T(s, "(b) 혼란도(PPL) 증가율 (%, 원본 학습 모델 대비)", { x: 6.9, y: 1.5, w: 5.9, h: 0.35, fontSize: 15, bold: true });
   s.addChart(pres.charts.BAR, [{ name: "마스킹 (B)", labels: Lb, values: [3.0, 2.2, 3.0] },
                                 { name: "가명 치환 (C)", labels: Lb, values: [0.7, 0.2, 0.7] }],
-    Object.assign({}, CH, { x: 6.8, y: 1.85, w: 5.95, h: 3.95, barDir: "col", barGrouping: "clustered", barGapWidthPct: 60,
+    Object.assign({}, CH, { x: 6.8, y: 1.85, w: 5.95, h: 3.75, barDir: "col", barGrouping: "clustered", barGapWidthPct: 60,
       chartColors: [K.accent3, K.dk1], valAxisMinVal: 0, valAxisMaxVal: 4, valAxisMajorUnit: 1, valGridLine: grid(),
       showValue: true, dataLabelFormatCode: "0.0", dataLabelPosition: "outEnd", showLegend: true, legendPos: "b", objectName: "ppl chart" }));
-  T(s, "원본 29~44% → 비식별화 0%", { x: 0.6, y: 5.95, w: 6.0, h: 0.5, fontSize: 21, bold: true, valign: "middle" });
-  T(s, "가명 치환 +0.2~0.7% (유의한 차이 없음)", { x: 6.9, y: 5.95, w: 5.83, h: 0.5, fontSize: 21, bold: true, valign: "middle" });
+  T(s, "원본 29~44% → 바꾼 값 0%", { x: 0.6, y: 5.7, w: 6.0, h: 0.45, fontSize: 21, bold: true, valign: "middle" });
+  T(s, [tx("단, 도구가 놓친 인명 27곳은 A·B·C 모두 18.5% 출력", { bold: true }), tx(" (Qwen2.5-0.5B)  → 재현율이 유출 방지를 결정", { color: K.dk2 })], { x: 0.6, y: 6.17, w: 12.13, h: 0.38, fontSize: 15, valign: "middle" });
+  T(s, "가명 치환 +0.2~0.7% (유의한 차이 없음)", { x: 6.9, y: 5.7, w: 5.83, h: 0.45, fontSize: 21, bold: true, valign: "middle" });
   note(s, "원본(A), 마스킹(B), 가명 치환(C) 데이터로 언어 모델 3종을 각각 학습 (시드 3개의 평균). 추출률은 20에폭, PPL은 3에폭에서 개인정보 토큰을 제외하고 계산", 6.62, { h: 0.25, fontSize: 10.5 });
 }
 
@@ -302,11 +303,11 @@ function table(s, rows, o) {
   [["(1) 정형 개인정보", "정규표현식으로 이메일·전화번호를 오탐지 없이 모두 탐지"],
    ["(2) 인명 탐지", "확인용 R3에서 정밀도 0.91, 재현율 0.94로 목표 달성, 공개 모델 46종보다 높음"],
    ["(3) 속도", "CPU만으로 발화당 22.3 ms, 대화방 전체 실측 108.8초"],
-   ["(4) 검증", "추출률 29~44% → 0%, PPL 차이 0.2~0.7%"]].forEach(([h, t], i) =>
+   ["(4) 검증", "바꾼 값 추출 29~44% → 0% (놓친 인명은 18.5%), PPL 차이 0.2~0.7%"]].forEach(([h, t], i) =>
     item(s, 0.6 + (i % 2) * 3.85, 1.75 + Math.floor(i / 2) * 2.55, 3.5, h, t, { headSize: 22, fontSize: 18, h: 1.5 }));
   s.addShape(pres.shapes.LINE, { x: 8.3, y: 1.6, w: 0, h: 4.95, line: { color: K.accent5, width: 0.75 }, objectName: "divider" });
   T(s, "한계", { x: 8.6, y: 1.6, w: 4.1, h: 0.45, fontSize: 20, bold: true, valign: "bottom" });
-  L(s, [{ t: "대화방 1곳, 정답 표시 1인" }, { t: "실제 비율로 보정한 정밀도는 약 0.64로 목표 미달" }, { t: "다 가려지지 않은 인명 3~7%의 유출은 미측정" }],
+  L(s, [{ t: "대화방 1곳, 정답 표시 1인" }, { t: "실제 비율로 보정한 정밀도는 약 0.64로 목표 미달" }, { t: "놓친 인명은 B·C 모델에서도 원본과 같은 비율로 출력" }],
     { x: 8.6, y: 2.25, w: 4.13, h: 2.4, fontSize: 17 });
   T(s, "향후 연구", { x: 8.6, y: 4.75, w: 4.1, h: 0.45, fontSize: 20, bold: true, valign: "bottom" });
   L(s, [{ t: "여러 대화방·소형 기기 검증" }, { t: "다른 유형과 언어로 확장" }],
@@ -424,7 +425,7 @@ function table(s, rows, o) {
             ["Polyglot-Ko-1.3B", "41.2 ± 1.1 / 72.4 ± 0.8", "0.0", "29.87", "30.54", "29.92", "0.346"],
             ["Qwen2.5-1.5B", "43.7 ± 1.2 / 90.4 ± 1.0", "0.0", "31.89", "32.84", "32.11", "0.432"]],
     { x: 0.6, y: 3.95, w: 12.1, colW: [2.4, 3.3, 1.5, 1.15, 1.15, 1.15, 1.45], rowH: 0.4, fontSize: 12 });
-  note(s, "실행 성능: 지연·처리량·메모리는 합성 채팅 발화 1,000개, 대화방 전체는 연구 대화방 12,979개 발화를 실제로 처리한 시간. 8비트 양자화 전후 대화 세트 F1 차이 −0.009~+0.001. 언어 모델: LoRA(r = 16, α = 32), 시드 3개의 평균, 추출률은 최악의 조건인 20에폭, PPL은 3에폭에서 개인정보 토큰을 제외하고 계산(10·20에폭에서도 C가 B보다 원본에 가까움). p는 Welch t-검정.",
+  note(s, "실행 성능: 지연·처리량·메모리는 합성 채팅 발화 1,000개, 대화방 전체는 연구 대화방 12,979개 발화를 실제로 처리한 시간. 8비트 양자화 전후 대화 세트 F1 차이 −0.009~+0.001. 언어 모델: LoRA(r = 16, α = 32), 시드 3개의 평균, 추출률은 최악의 조건인 20에폭, PPL은 3에폭에서 개인정보 토큰을 제외하고 계산(10·20에폭에서도 C가 B보다 원본에 가까움). 놓친 인명 27곳의 20에폭 추출률은 A·B·C 모두 18.5%(접두 72.8~76.5%). p는 Welch t-검정.",
     5.85, { h: 0.6 });
 }
 
