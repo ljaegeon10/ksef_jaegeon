@@ -1147,6 +1147,21 @@ def main():
             print("공개 모델 캐시를 지웠습니다.")
         else:
             raise SystemExit("사용법: steps.py allpub check | run [키,키,...] | speed [키,...] | clean")
+    elif job == "missedllm":  # 놓친 이름이 B·C 학습 모델에서 나오는지 (최종 구성 데이터 ksef_m8, Qwen2.5-0.5B). 측정만
+        out, gold = D + r"\ksef_m8", D + r"\gold_missed\gold_train.json"
+        if step == "gold":  # 1) 학습 구간에서 사람이 확인한 정답(R2, R3, 놓친 이름 정답)을 한 파일로
+            need(os.path.join(out, "stats.json"))
+            golds = [D + r"\gold3\gold.json", D + r"\gold4\gold.json", D + r"\gold_train\gold_train.json"]
+            run(["tools/missed_gold_merge.py", "--src", out, "--golds", ",".join(golds), "--out", gold], "missedllm_gold")
+        elif step == "run":  # 2) B·C 는 시드 3개, A 는 비교용으로 시드 1개. 끊기면 같은 명령으로 이어서 (끝난 것은 건너뜀)
+            need(gold)
+            base = ["run_all.py", "--profile", "kakao", "--abc-dir", out, "--models", "qwen2.5-0.5b", "--missed-gold", gold,
+                    "--ner-metrics", "./ner_v16_distill/ner_metrics.json", "--micro-batch", "2"]
+            rc = run(base + ["--datasets", "BC"], "missedllm_run")
+            if rc == 0:
+                run(base + ["--datasets", "A", "--seeds", "1"], "missedllm_run")
+        else:
+            raise SystemExit("사용법: steps.py missedllm gold | run")
     elif job == "paperfix":  # 논문 보강용 숫자를 한 번에 (재기만 하고 고르지 않음, 숫자만 출력). 자세한 항목은 tools/paper_fix.py
         if step not in ("numbers", "names", "int8"):
             raise SystemExit("사용법: steps.py paperfix numbers | names [카카오톡 내보내기 파일·폴더] | int8")
