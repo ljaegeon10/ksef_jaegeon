@@ -37,6 +37,7 @@ lm:
     - {id: qwen2.5-0.5b, hub: Qwen/Qwen2.5-0.5B}
     - {id: qwen2.5-1.5b, hub: Qwen/Qwen2.5-1.5B}
     - {id: polyglot-ko-1.3b, hub: EleutherAI/polyglot-ko-1.3b}
+    - {id: qwen2.5-3b, hub: Qwen/Qwen2.5-3B}   # 16GB GPU 에서 LoRA 로 돌릴 수 있는 큰 모델 (steps.py llm3b 에서만 사용)
   method: lora            # lora | full  (12GB VRAM 에서 1B+ 모델은 LoRA 필요)
   lora: {r: 16, alpha: 32, dropout: 0.05}
   lr: 2.0e-4              # LoRA 용. full 은 2e-5 권장
