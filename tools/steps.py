@@ -1169,9 +1169,9 @@ def main():
         run(["run_all.py", "--profile", "kakao", "--abc-dir", out, "--models", "qwen2.5-3b", "--seeds", "1", "--missed-gold", gold,
              "--ner-metrics", "./ner_v16_distill/ner_metrics.json", "--micro-batch", "1"], "llm3b_run")
     elif job == "paperfix":  # 논문 보강용 숫자를 한 번에 (재기만 하고 고르지 않음, 숫자만 출력). 자세한 항목은 tools/paper_fix.py
-        if step not in ("numbers", "names", "int8", "curve", "factor", "facts", "forms", "basectl", "particle"):
+        if step not in ("numbers", "names", "int8", "curve", "factor", "facts", "forms", "basectl", "particle", "batchim"):
             raise SystemExit("사용법: steps.py paperfix numbers | names [카카오톡 내보내기 파일·폴더] | int8 | curve | factor | facts | forms | "
-                             "basectl [train] | particle [all]")
+                             "basectl [train] | particle [all] | batchim [data] [all] [extract]")
         log = "eval_paperfix_" + step
         open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
         if step == "basectl":  # 추출 공격의 대조군: 미세 조정하지 않은 기반 모델에 같은 표적·같은 문맥 (+ train: 원본으로 한 번 학습해 같은 표)
@@ -1184,6 +1184,19 @@ def main():
                 cmd += ["--train", "qwen2.5-0.5b"]
             if len(sys.argv) > 4:  # 직접 넣은 연락처 목록 파일 (PC 안): 연락처 추출률을 넣은 값과 그 밖으로 나눔, 연락처는 전부 잰다
                 cmd += ["--split", sys.argv[4], "--probe-n", "1000"]
+            run(cmd, log)
+            return
+        if step == "batchim":  # 가명의 받침 맞춤 효과: C 받침 맞춤 / C0 받침 무시 / CX 받침 반대 (3에폭 PPL, 모델은 저장 안 함)
+            out, gold = D + r"\ksef_m8", D + r"\gold_missed\gold_train.json"  # data = 데이터 통계만, all = 세 모델, extract = 20에폭 추출도
+            need(os.path.join(out, "stats.json"))
+            cmd = ["tools/batchim_ablation.py", "--abc-dir", out, "--micro-batch", "2"]
+            opts = sys.argv[3:]
+            if "data" in opts:
+                cmd += ["--data-only"]
+            if "all" in opts:
+                cmd += ["--models", "all"]
+            if "extract" in opts:
+                cmd += ["--extract"] + (["--missed-gold", gold] if os.path.exists(gold) else [])
             run(cmd, log)
             return
         if step == "particle":  # 인명 바로 뒤 조사 위치의 PPL: 논문 설정으로 3에폭까지만 다시 학습해 잰다 (모델은 저장하지 않음). all = 세 모델
