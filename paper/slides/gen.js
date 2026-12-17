@@ -121,7 +121,7 @@ function table(s, rows, o) {
   const s = pres.addSlide({ masterName: "TITLE", sectionTitle: "Ⅰ. 서론" });
   T(s, "KSEF 2027 National 국내분야   A2 로봇/인공지능", { x: 0.8, y: 0.9, w: 7.2, h: 0.35, fontSize: 14, color: C.accent2 });
   s.addText("한국어 대화 데이터를 위한\n오프라인 개인정보\n비식별화 도구 개발", { placeholder: "title" });
-  T(s, "대규모 언어 모델 학습에서의 개인정보 유출 방지와 성능 보존 검증", { x: 0.8, y: 4.05, w: 7.0, h: 0.8, fontSize: 17, color: C.text2 });
+  T(s, "언어 모델 학습에서의 개인정보 유출 방지와 성능 보존 검증", { x: 0.8, y: 4.05, w: 7.0, h: 0.8, fontSize: 17, color: C.text2 });
   T(s, "대일고등학교  이재건", { x: 0.8, y: 5.55, w: 7.0, h: 0.45, fontSize: 19, bold: true });
   chat(s, 8.75, 2.35, 4.0, [hl("민수"), tx("야 번호 "), hl("010-1234-5678")], "대화 원문", { h: 0.75, size: 16 });
   T(s, "↓", { x: 8.75, y: 3.2, w: 4.0, h: 0.55, fontSize: 22, color: C.accent3, align: "center", valign: "middle" });
