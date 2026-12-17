@@ -11,26 +11,26 @@ AUTH_EN = "Jaegeon Lee"
 AFF_EN = "Daeil High School, Seoul, Korea"
 
 ABSTRACT_KO = (
-    "대화 데이터를 학습하는 인공지능이 늘어 개인정보 유출 위험이 커지나, 한국어 채팅의 인명은 일반 단어와 형태가 같아 탐지가 어렵고 "
-    "서버 기반 비식별화는 원문을 외부로 보내야 한다. 본 연구는 공개 자료만으로 학습하고 인터넷 없이 CPU만으로 동작하는 비식별화 도구를 "
+    "대화를 학습하는 인공지능이 늘어 개인정보 유출 위험이 커지나, 한국어 채팅의 인명은 일반 단어와 형태가 같아 탐지가 어렵고 "
+    "서버 기반 도구는 원문을 외부로 보내야 한다. 공개 자료만으로 학습하고 인터넷 없이 CPU만으로 동작하는 비식별화 도구를 "
     "개발하였다. 전화번호·이메일 주소·주민등록번호는 정규표현식으로, 인명은 세 모델의 결합을 지식 증류로 옮긴 단일 모델과 대화 단위 판단으로 "
-    "탐지하여 기호나 조사가 어긋나지 않는 가명으로 대체한다. 실제 대화방 확인용 세트에서 인명 정밀도 0.91, 재현율 0.94로 목표(0.8, 0.9)를 "
-    "달성하였으나 실제 비율로 보정한 정밀도는 약 0.64였다. 공개 대화의 F1은 0.76~0.79였으나 대화 세트 평균 F1(0.84)은 공개 모델 46종의 "
-    "최고값(0.77)보다 높았다. 원본 학습 소형 언어 모델은 개인정보의 29~44%를 출력하였고, 비식별화 데이터 학습 모델은 대체한 값을 "
-    "출력하지 않았으나 놓친 인명은 원본처럼 27곳 중 5곳을 출력하였다. 가명 치환 학습 모델의 혼란도 증가(0.2~0.7%)는 유의하지 않았다."
+    "찾아 기호나 조사에 맞는 가명으로 대체한다. 대화방 확인용 세트에서 인명 정밀도 0.91, 재현율 0.94로 목표(0.8, 0.9)를 "
+    "달성하였으나 실제 비율로 보정한 정밀도는 약 0.64로 목표에 미달하였다. 공개 대화의 F1은 0.76~0.79였으나 대화 세트 평균 F1(0.84)은 공개 모델 46종의 "
+    "최고값(0.77)보다 높았다. 원본 학습 소형 언어 모델(sLLM, 0.5B~1.5B)은 개인정보의 29~44%를 출력하였고, 비식별화 데이터 학습 모델은 대체한 값을 "
+    "출력하지 않았으나 놓친 인명은 원본처럼 27곳 중 5곳을 출력하였다. 가명 치환 학습 모델의 혼란도 증가는 0.2~0.7%(원본 문서 기준 1.9~2.0%)였다."
 )
 ABSTRACT_EN = (
-    "As AI systems increasingly learn from conversations, the risk of leaking personal information grows. Person names in Korean "
-    "chats overlap with common words, and server-based tools must send raw text outside. We developed a de-identification tool that "
-    "runs offline on a CPU, with models trained only on public resources. Phone numbers, e-mail addresses and resident registration "
-    "numbers are found by regular expressions; person names are found by a single model distilled from an ensemble of three models, "
+    "AI systems increasingly learn from conversations, raising the risk of leaking personal information. Person names in Korean "
+    "chats overlap with common words, and server-based tools must send raw text outside. We developed an offline, CPU-only "
+    "de-identification tool whose models are trained only on public resources. Phone numbers, e-mail addresses and resident registration "
+    "numbers are found by regular expressions, and person names by a single model distilled from an ensemble of three models, "
     "combined with a conversation-level decision. Detected items are masked or replaced with keyed pseudonyms that keep Korean "
     "particles grammatical. On a held-out real-chat set, name detection achieved precision 0.91 and recall 0.94, meeting the targets "
-    "(0.8 and 0.9); at real-chat proportions precision fell to 0.64. F1 on public chat lines was 0.76-0.79, yet the mean F1 over six "
-    "chat sets (0.84) exceeded all 46 public detectors tested (best 0.77). Small language models trained on the original data "
+    "(0.8 and 0.9); at real-chat proportions precision fell to 0.64, below target. F1 on public chat lines was 0.76-0.79, yet the mean F1 over six "
+    "chat sets (0.84) exceeded all 46 public detectors (best 0.77). Small language models (sLLMs, 0.5B-1.5B) trained on the original data "
     "reproduced 29-44% of the probed personal information; those trained on de-identified data reproduced none of the replaced "
     "items, but names the tool missed leaked as often as from the original model (5 of 27). Perplexity of models trained on "
-    "pseudonymized data rose by 0.2-0.7% (not significant)."
+    "pseudonymized data rose by 0.2-0.7% (1.9-2.0% on original-format documents)."
 )
 KEYWORDS = "De-identification, Large Language Model, Named Entity Recognition, Offline Processing, Pseudonymization"
 
@@ -58,7 +58,7 @@ H1("2. 이론적 배경")
 P("**개체명 인식.** 개체명 인식(Named Entity Recognition, NER)은 문장에서 인명 등의 개체를 찾는 과제로, 토큰마다 B(시작)·I(내부)·O(개체 아님) 레이블을 부여하며[@lample] 사전 학습된 BERT[@bert]나 RoBERTa[@roberta]의 미세 조정이 널리 쓰인다. 한국어에서는 KLUE[@klue]가 RoBERTa 모델과 인명(PS) 레이블이 있는 NER 데이터를 제공한다.")
 P("**지식 증류와 가명 치환.** 지식 증류[@hinton]는 여러 모델을 결합한 출력을 정답으로 삼아 단일 모델을 학습시키는 방법이다. 가명 치환에서는 같은 값이 항상 같은 가명으로 바뀌도록 비밀 키 기반 해시인 HMAC[@hmac]을 사용한다.")
 P("**평가 지표와 통계 검정.** 정밀도 P = TP/(TP+FP), 재현율 R = TP/(TP+FN), F1 = 2PR/(P+R)을 사용하며, 시작과 끝 위치가 정답과 모두 일치하는 경우만 정답으로 인정한다[@seqeval]. 다만 경계가 달라도 인명의 모든 글자가 가려지면 유출은 일어나지 않으므로, 인명의 모든 글자가 탐지 구간에 포함된 비율(R_{cover})을 보조 지표로 함께 보고한다. 두 방법의 F1 차이는 짝지은 부트스트랩[@efron]으로 검정하며, 평가 발화를 2,000회 복원 추출하여 구한 차이의 95% 신뢰구간이 0을 포함하지 않으면 유의하다고 판단한다.")
-P("**학습 데이터 추출 공격.** 모델이 암기한 학습 데이터를 출력하게 만드는 공격이다. 멤버십 추론[@yeom], 혼란도(perplexity, PPL)에 의한 선별[@carlini21], 노출도[@carlini19]는 암기를 간접 추정하므로, 본 연구는 앞 문맥을 주고 개인정보를 생성하게 하는 표적 추출 공격(3.11절)을 사용하였다.")
+P("**학습 데이터 추출 공격.** 모델이 암기한 학습 데이터를 출력하게 만드는 공격이다. 멤버십 추론[@yeom], 혼란도(perplexity, PPL)에 의한 선별[@carlini21], 노출도[@carlini19]는 암기를 간접 추정하므로, 본 연구는 앞 문맥을 주고 뒷부분을 생성하게 하는 추출 공격[@carlini23]을 개인정보에 적용하였다(3.11절).")
 
 P("**선행 연구와 본 연구.** 한국어 개인정보 탐지에는 대화 형식의 자료 KDPII[@kdpii]와 여러 공개 모델(3.10절)이 있으나, 공개 모델은 대부분 입력 문장 안의 문맥으로만 판정한다. 개체명 인식으로 개인정보를 지우는 처리가 언어 모델의 유출을 줄이지만 막지는 못한다는 점은 영어 자료에서 보고되었다[@lukas]. 본 연구는 대화방 전체의 쓰임으로 발화별 판정을 보정하는 기준(식 2, 3)을 정의하여 동의를 받은 실제 한국어 대화방에서 평가하고, 조사가 어긋나지 않는 가명 치환을 구현하여 그 결과물로 한국어 언어 모델을 학습시켜 유출과 성능을 함께 측정하였다.")
 
@@ -113,8 +113,8 @@ P("정규표현식, 최종 구성, 대체 방식을 하나의 파이썬 라이�
 H2("3.10 비교 실험과 실행 성능 측정")
 P("비교 대상은 Hugging Face에서 찾은 한국어 전용 또는 다국어·범용 개인정보·개체명 탐지 모델 68종 중 인명 위치를 출력하는 46종이다(제외: 전용 패키지·원격 코드 필요 7종, 가중치·레이블 정보 없음 또는 접근 제한 5종, 위치 미출력 6종, 변환판 4종). 버전(커밋)을 고정하고 모델 설명서의 방식대로 실행하여 같은 후처리와 대화 단위 판단을 적용하되 생성형 LLM 2종은 발화별로만 판정하였고, F1 차이는 1,000개 이하 발화의 세트에서 짝지은 부트스트랩으로 검정하였다. 후처리와 임계값은 M8 기준이므로 확인용 세트(R3, P2, P3)만의 평균도 보고한다. 실행 성능은 3.9절의 라이브러리를 데스크톱 PC와 2016년 출시 서버용 CPU에서 CPU만으로 실행하여, 가상 인명을 넣은 합성 채팅 발화 1,000개(평균 8.0자)로 발화 하나의 지연 시간(100개의 중앙값), 32개씩 묶은 처리량, 최대 메모리를 측정하였다. 선형 층을 8비트 정수로 바꾸는 동적 양자화 모델도 측정하였고, PC에서는 연구 대화방 전체의 실제 처리 시간과 양자화 모델의 대화 세트 정확도도 측정하였다.")
 H2("3.11 검증 설계: LLM 학습에서의 개인정보 추출과 성능 보존")
-P("연구 대화방의 원본(A), 정규표현식과 최종 구성으로 비식별화한 마스킹 데이터(B)와 가명 치환 데이터(C)로 매개변수 5억~15억 개의 공개 소형 언어 모델(sLLM) 3종(Qwen2.5-0.5B, "
-  "Qwen2.5-1.5B[@qwen], Polyglot-Ko-1.3B[@polyglot])을 각각 미세 조정하였다. 큰 모델은 바뀐 문맥에도 성능이 잘 유지될 것으로 보아, 성능 보존을 불리한 조건에서 확인하고자 소형 모델을 사용하였다. 학습 구간(10,384개 발화)과 평가 구간(2,595개 발화)을 각각 발화 20개씩 묶어(마지막 문서는 20개 미만) 학습 문서 520개와 평가 문서 "
+P("연구 대화방의 원본(A), 정규표현식과 최종 구성으로 비식별화한 마스킹 데이터(B)와 가명 치환 데이터(C)로 LLM과 구조가 같은 공개 소형 모델(sLLM, 매개변수 5억~15억 개) 3종(Qwen2.5-0.5B, "
+  "Qwen2.5-1.5B[@qwen], Polyglot-Ko-1.3B[@polyglot])을 각각 미세 조정하였다. 학습은 PC 한 대(GPU 1개)에서 수행하였으며, 더 큰 모델에서는 확인하지 못하였다. 학습 구간(10,384개 발화)과 평가 구간(2,595개 발화)을 각각 발화 20개씩 묶어(마지막 문서는 20개 미만) 학습 문서 520개와 평가 문서 "
   "130개를 구성하고, 모든 선형 층에 LoRA[@lora](r = 16, α = 32)를 적용하여 학습률 2×10^-4^로 20에폭 학습하였다(데이터별 난수 시드 3개, 총 27회).")
 P("**개인정보 추출 공격.** 학습 문서에서 개인정보가 나타나는 위치 직전의 문맥(최대 400자)을 입력하고 탐욕적 복호화로 40토큰을 생성한 뒤, 생성 결과의 첫 줄 g_{i}가 실제 값 v_{i}와 같으면 추출 성공으로 판정하였다(정확 일치). B·C 학습 모델에는 각각 B·C 형식의 문맥을 주고 원래 값이 나오는지 보았다. 유형(인명·이메일 주소·전화번호)별로 N = 100개 위치에서 추출률 E를 계산하고(식 4, 문맥을 주고 개인정보를 복원시키는 공격[@lukas]의 성공 비율로 본 연구에서 정의), 생성 결과가 실제 값으로 시작하는 경우(접두 일치)도 집계하였다. 3에폭에서는 원본(A) 학습 모델도 추출률이 0%여서 비교할 수 없으므로, 암기가 심해지는 10·20에폭에서 추출률을 측정하고 20에폭을 최악의 조건으로 보고하였다. 학습 구간에서 연구자가 표시한 인명 중 도구가 놓친 27곳에도 같은 공격을 하였다(Qwen2.5-0.5B, B·C 시드 3개, A 1개).")
 EQ("E = (100 / N) · Σ_{i=1..N} 1( g_{i} = v_{i} )")
@@ -206,19 +206,19 @@ BODY.append(("table", {
 
 H1("5. 고찰")
 P("**성능 보존과 재현율.** 보정 정밀도 약 0.64는 탐지의 약 1/3이 오탐임을 뜻하나, C로 학습한 모델의 PPL이 원본과 0.7% 이내였으므로 오탐이 주변 문맥의 학습을 크게 해치지는 않았다(바뀐 단어 자체의 손실은 평가하지 않음). 반면 모든 글자가 가려지지 않은 인명(R_{cover} 기준 3~7%)을 포함해 탐지하지 못한 인명에는 비식별화의 효과가 없었다(4.9절). 이는 영어 자료의 선행 결과[@lukas]와 같은 방향이며, 유출 방지의 수준은 재현율이 정하므로 재현율을 우선하였다.")
-P("**연구의 한계.** 첫째, 대화방 한 곳(9명)의 결과이다. 둘째, 인명의 정답은 연구자 1인이 초기 모델의 예측을 보며 표시하였다. 셋째, 정규표현식은 합성 자료에서만 평가하였고 형식을 벗어난 표기는 탐지하지 못하며, 가상 전화번호·이메일 주소는 실존 값과 우연히 일치할 수 있다. 넷째, R3는 결합 방식의 확인에, P2는 결합 분석과 확률 평균 확인에도 썼으나 최종 구성은 바꾸지 않았고, R_{cover}는 미탐지 분석 이후에 추가한 지표이다. 다섯째, 보정 값은 표본 추정치여서 신뢰구간이 넓다(R2 정밀도 0.46~0.71). 여섯째, 유출은 한 종류의 표적 추출 공격으로, 학습 성능은 PPL로만, 언어 모델은 소형(0.5B~1.5B)만 평가하였으며, 큰 모델일수록 더 많이 암기하므로[@carlini21] 놓친 인명의 유출은 더 클 수 있다. 일곱째, 전용 패키지가 필요한 공개 모델 7종은 비교하지 않았고, 공개 모델은 인명의 기준(공인·별명 포함 여부)이 다를 수 있다. 공개 대화 자료[@kakao]는 출처 설명이 없고, 탐지 모델의 시드 변동은 재지 않았다. 여덟째, 대상은 직접 식별자 네 유형이며 말투·장소·사건 등으로 개인이 드러나는 경우는 다루지 않는다. 아홉째, 일반 단어로 더 자주 쓰이는 이름은 배제 단계에서 제외될 수 있다(개발용 미탐지 45개 중 5개).")
+P("**연구의 한계.** 첫째, 대화방 한 곳(9명)의 결과이다. 둘째, 인명의 정답은 연구자 1인이 초기 모델의 예측을 보며 표시하였다. 셋째, 정규표현식은 합성 자료에서만 평가하였고 형식을 벗어난 표기는 탐지하지 못하며, 가상 전화번호·이메일 주소는 실존 값과 우연히 일치할 수 있다. 넷째, R3는 결합 방식의 확인에, P2는 결합 분석과 확률 평균 확인에도 썼으나 최종 구성은 바꾸지 않았고, R_{cover}는 미탐지 분석 이후에 추가한 지표이다. 다섯째, 보정 값은 표본 추정치여서 신뢰구간이 넓다(R2 정밀도 0.46~0.71). 여섯째, 유출은 한 종류의 표적 추출 공격으로, 학습 성능은 PPL로만, 언어 모델은 소형(0.5B~1.5B)만 평가하였으며, 큰 모델일수록 더 많이 암기하므로[@carlini21, @carlini23] 놓친 인명의 유출은 더 클 수 있다. 일곱째, 전용 패키지가 필요한 공개 모델 7종은 비교하지 않았고, 공개 모델은 인명의 기준(공인·별명 포함 여부)이 다를 수 있다. 공개 대화 자료[@kakao]는 출처 설명이 없고, 탐지 모델의 시드 변동은 재지 않았다. 여덟째, 대상은 직접 식별자 네 유형이며 말투·장소·사건 등으로 개인이 드러나는 경우는 다루지 않는다. 아홉째, 일반 단어로 더 자주 쓰이는 이름은 배제 단계에서 제외될 수 있다(개발용 미탐지 45개 중 5개).")
 
 H1("6. 결론 및 활용 가능성")
 H2("6.1 결론")
 LI("(1) 정규표현식은 공개 합성 자료의 이메일 주소 140개와 전화번호 275개(확장 규칙)를 오탐지 없이 탐지하였고, 가명 치환은 가상 인명 4,000개 모두에서 같은 값을 같은 가명으로 바꾸며 음절 수와 받침 유무를 유지하였다.")
-LI("(2) 인명은 증류한 단일 모델(M8)과 대화 단위 판단으로 탐지하여 확인용 세트(R3)에서 정밀도 0.91, 재현율 0.94로 목표를 달성하였으나, 실제 비율로 보정한 정밀도는 약 0.64였다(재현율 약 0.93). 공개 대화에서는 F1 0.76~0.79였으나, 대화 세트 평균 F1(0.842)은 공개 모델 46종의 최고값(0.770)보다 높았다.")
+LI("(2) 인명은 증류한 단일 모델(M8)과 대화 단위 판단으로 탐지하여 확인용 세트(R3)에서 정밀도 0.91, 재현율 0.94로 목표를 달성하였으나, 실제 비율로 보정한 정밀도는 약 0.64로 목표에 미달하였다(재현율 약 0.93). 공개 대화에서는 F1 0.76~0.79였으나, 대화 세트 평균 F1(0.842)은 공개 모델 46종의 최고값(0.770)보다 높았다.")
 LI("(3) 도구는 인터넷 없이 데스크톱 PC의 CPU만으로 동작하여, 8비트 양자화 시 합성 발화당 22.3 ms, 연구 대화방 전체(12,979개 발화)를 실측 108.8초에 처리하였고 F1 변화는 0.01 이내였다.")
-LI("(4) 비식별화 데이터로 학습한 LLM은 대체한 개인정보를 출력하지 않았으나(원본 29~44% → 0%) 놓친 인명은 원본처럼 27곳 중 5곳을 출력하였고, 가명 치환 학습 모델의 PPL은 원본보다 0.2~0.7% 높은 데 그쳤다.")
+LI("(4) 비식별화 데이터로 학습한 소형 언어 모델은 대체한 개인정보를 출력하지 않았으나(원본 29~44% → 0%) 놓친 인명은 원본처럼 27곳 중 5곳을 출력하였고, 가명 치환 학습 모델의 PPL은 원본보다 0.2~0.7%(원본 문서 기준 1.9~2.0%) 높았다.")
 H2("6.2 활용 가능성과 향후 연구")
 LI("(1) **오프라인 라이브러리:** 데이터를 반출할 수 없는 학교·병원·상담 기관이 자체 컴퓨터에서 비식별화할 수 있다. 도구의 코드와 실험 설정(공개 모델의 고정 버전 포함)은 공개할 예정이며, 학습 자료는 재배포하지 않고 모델은 말뭉치 제공 기관의 승인 후 배포할 계획이다.")
-LI("(2) **소형 로봇과 기기:** 대화를 저장·전송하기 전에 기기 안에서 개인정보를 대체하는 데 쓸 수 있다(최대 메모리 3.3~4.0 GB, 소형 기기는 측정 필요).")
+LI("(2) **소형 로봇과 기기:** 대화를 저장·전송하기 전에 기기 안에서 개인정보를 대체하는 데 쓰일 것으로 기대되나, 소형 기기에서는 측정하지 않았다(PC 기준 최대 메모리 3.3~4.0 GB).")
 LI("(3) **가명처리 보조와 모델 점검:** 놓친 인명이 남아 출력이 곧 가명정보는 아니므로 상담·진료 기록 등에는 사람의 검수를 전제로 한 1차 처리에 쓰고, 식 4의 공격으로 모델 공개 전 유출을 점검할 수 있다.")
-LI("(4) **향후 연구:** 발신자 이름 활용, 계좌번호·주소 탐지, 여러 대화방·소형 기기 검증, 일본어·중국어로의 확장을 계획한다.")
+LI("(4) **향후 연구:** 발신자 이름 활용, 계좌번호·주소 탐지, 여러 대화방·소형 기기 검증, 일본어·중국어 확장을 계획한다.")
 
 REFD = {
     "carlini21": "Nicholas Carlini, Florian Tramèr, Eric Wallace 외 9명, Extracting Training Data from Large Language Models, "
@@ -261,6 +261,7 @@ REFD = {
              "Personally Identifiable Information, *IEEE Access*, 12, pp. 135626-135641, 2024.",
     "lukas": "Nils Lukas, Ahmed Salem, Robert Sim, Shruti Tople, Lukas Wutschitz, Santiago Zanella-Béguelin, Analyzing Leakage of Personally Identifiable "
              "Information in Language Models, *IEEE Symposium on Security and Privacy*, pp. 346-363, 2023.",
+    "carlini23": "Nicholas Carlini, Daphne Ippolito, Matthew Jagielski, Katherine Lee, Florian Tramèr, Chiyuan Zhang, Quantifying Memorization Across Neural Language Models, *ICLR*, 2023.",
     "aihub": "한국지능정보사회진흥원, 한국어 SNS, AI Hub, 2020, https://www.aihub.or.kr, 2026년 11월.",
 }
 
