@@ -1162,6 +1162,12 @@ def main():
                 run(base + ["--datasets", "A", "--seeds", "1"], "missedllm_run")
         else:
             raise SystemExit("사용법: steps.py missedllm gold | run")
+    elif job == "llm3b":  # 더 큰 언어 모델(Qwen2.5-3B)에서도 같은 결과인지: A·B·C 각 시드 1개, 놓친 이름 공격 포함. 측정만
+        out, gold = D + r"\ksef_m8", D + r"\gold_missed\gold_train.json"
+        need(os.path.join(out, "stats.json"))
+        need(gold)  # steps.py missedllm gold 로 만든 것
+        run(["run_all.py", "--profile", "kakao", "--abc-dir", out, "--models", "qwen2.5-3b", "--seeds", "1", "--missed-gold", gold,
+             "--ner-metrics", "./ner_v16_distill/ner_metrics.json", "--micro-batch", "1"], "llm3b_run")
     elif job == "paperfix":  # 논문 보강용 숫자를 한 번에 (재기만 하고 고르지 않음, 숫자만 출력). 자세한 항목은 tools/paper_fix.py
         if step not in ("numbers", "names", "int8"):
             raise SystemExit("사용법: steps.py paperfix numbers | names [카카오톡 내보내기 파일·폴더] | int8")

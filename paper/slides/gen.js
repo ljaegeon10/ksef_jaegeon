@@ -293,7 +293,7 @@ function table(s, rows, o) {
   T(s, "원본 29~44% → 바꾼 값 0%", { x: 0.6, y: 5.7, w: 6.0, h: 0.45, fontSize: 21, bold: true, valign: "middle" });
   T(s, [tx("단, 도구가 놓친 인명 27곳은 A·B·C 모두 18.5% 출력", { bold: true }), tx(" (Qwen2.5-0.5B)  → 재현율이 유출 방지를 결정", { color: K.dk2 })], { x: 0.6, y: 6.17, w: 12.13, h: 0.38, fontSize: 15, valign: "middle" });
   T(s, "가명 치환 +0.2~0.7% (유의한 차이 없음)", { x: 6.9, y: 5.7, w: 5.83, h: 0.45, fontSize: 21, bold: true, valign: "middle" });
-  note(s, "원본(A), 마스킹(B), 가명 치환(C) 데이터로 언어 모델 3종을 각각 학습 (시드 3개의 평균). 추출률은 20에폭, PPL은 3에폭에서 개인정보 토큰을 제외하고 계산", 6.62, { h: 0.25, fontSize: 10.5 });
+  note(s, "원본(A), 마스킹(B), 가명 치환(C) 데이터로 소형 언어 모델(sLLM, 0.5B~1.5B) 3종을 각각 학습 (시드 3개의 평균). 추출률은 20에폭, PPL은 3에폭에서 개인정보 토큰을 제외하고 계산", 6.62, { h: 0.25, fontSize: 10.5 });
 }
 
 // ---------- 11. 결론 및 한계 ----------
@@ -307,7 +307,7 @@ function table(s, rows, o) {
     item(s, 0.6 + (i % 2) * 3.85, 1.75 + Math.floor(i / 2) * 2.55, 3.5, h, t, { headSize: 22, fontSize: 18, h: 1.5 }));
   s.addShape(pres.shapes.LINE, { x: 8.3, y: 1.6, w: 0, h: 4.95, line: { color: K.accent5, width: 0.75 }, objectName: "divider" });
   T(s, "한계", { x: 8.6, y: 1.6, w: 4.1, h: 0.45, fontSize: 20, bold: true, valign: "bottom" });
-  L(s, [{ t: "대화방 1곳, 정답 표시 1인" }, { t: "실제 비율로 보정한 정밀도는 약 0.64로 목표 미달" }, { t: "놓친 인명은 비식별화해도 원본만큼 출력 (27곳 중 5곳)" }],
+  L(s, [{ t: "대화방 1곳, 정답 표시 1인" }, { t: "실제 비율로 보정한 정밀도는 약 0.64로 목표 미달" }, { t: "놓친 인명은 비식별화해도 원본만큼 출력 (27곳 중 5곳)" }, { t: "언어 모델은 소형(0.5B~1.5B)만 시험" }],
     { x: 8.6, y: 2.25, w: 4.13, h: 2.4, fontSize: 17 });
   T(s, "향후 연구", { x: 8.6, y: 4.75, w: 4.1, h: 0.45, fontSize: 20, bold: true, valign: "bottom" });
   L(s, [{ t: "여러 대화방·소형 기기 검증" }, { t: "다른 유형과 언어로 확장" }],
