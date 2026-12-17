@@ -3,36 +3,37 @@
 # 인용은 [@키] 로 적고, 파일 끝에서 본문에 처음 나온 순서대로 번호를 매긴다 (양식: 인용된 순서대로 작성).
 import re
 
-TITLE_KO = "한국어 대화 데이터를 위한 오프라인 개인정보 비식별화 도구 개발:\n언어 모델 학습에서의 개인정보 유출 방지와 성능 보존 검증"
+TITLE_KO = "한국어 대화 데이터를 위한 오프라인 개인정보 비식별화 도구 개발:\n언어 모델 학습에서의 잔존 유출 정량화와 성능 보존 검증"
 AUTH_KO = "이재건"
 AFF_KO = "대일고등학교"
-TITLE_EN = "Development of an Offline De-identification Tool for Korean Chat Data: Validating Leakage Prevention and Utility Preservation in Language Model Training"
+TITLE_EN = "Development of an Offline De-identification Tool for Korean Chat Data: Quantifying Residual Leakage and Utility Preservation in Language Model Training"
 AUTH_EN = "Jaegeon Lee"
 AFF_EN = "Daeil High School, Seoul, Korea"
 
 ABSTRACT_KO = (
-    '한국어 채팅의 인명은 일반 단어와 형태가 같아 탐지가 어렵다. 공개 자료만으로 학습하고 인터넷 없이 CPU만으로 동작하는 도구'
-    '를 개발하였다. 전화번호·이메일 주소·주민등록번호는 정규표현식으로, 인명은 세 모델의 결합을 지식 증류로 옮긴 단일 모델과 대'
-    '화 단위 판단으로 찾아 기호나 조사에 맞는 가명으로 대체한다. 대화방 확인용 세트에서 인명 정밀도 0.91, 재현율 0.94로'
-    ' 목표(0.8, 0.9)를 달성하였으나 실제 비율 보정 정밀도는 약 0.64로 목표에 미달하였다. 공개 대화 F1은 0.76~'
-    '0.79였으나 대화 세트 평균 F1(0.84)은 공개 모델 46종의 최고(0.77)보다 높았다. 원본 학습 소형 언어 모델(0'
-    '.5B~1.5B)은 개인정보(대부분 삽입한 가상 연락처, 인명 6%)의 29~44%를 출력하였고, 비식별화 데이터 학습 모델은'
-    ' 대체한 값을 내지 않았으나 놓친 인명은 원본처럼 27곳 중 5곳(접두 일치 73~100%)을 출력하였다. 가명 치환 학습 모'
-    '델의 혼란도 증가는 0.2~0.7%(3B 1.2%, 원본 문서 기준 1.9~2.9%)였고, 인명 뒤 조사 위치에서는 마스킹보다'
-    ' 34~56% 낮았다.'
+    '한국어 채팅의 인명은 일반 단어와 형태가 같아 탐지가 어렵다. 공개 자료로만 학습하여 인터넷 없이 CPU로 '
+    '동작하는 도구를 개발하였다. 전화번호·이메일 주소·주민등록번호는 정규표현식으로, 인명은 세 모델의 결합을 지'
+    '식 증류로 옮긴 단일 모델과 대화 단위 판단으로 찾아 기호나 조사에 맞는 가명으로 대체한다. 확인용 세트에서'
+    ' 인명 정밀도 0.91, 재현율 0.94(인명 종류 단위 구간 0.89~0.97, 첫 등장 인명 0.74)로'
+    ' 목표(0.8, 0.9)를 달성하였으나 실제 비율 보정 정밀도는 약 0.64로 목표 미달이었다. 공개 대화 '
+    'F1은 0.76~0.79였으나 대화 세트 평균 F1(0.84)은 공개 모델 46종의 최고(0.77)보다 높았'
+    '다. 원본 학습 소형 언어 모델은 개인정보(대부분 삽입한 가상 연락처, 인명 6%)의 29~44%를 출력하였'
+    '다. 비식별화 데이터 학습 모델은 학습 데이터에 없는 대체 값을 내지 않았으나 놓친 인명은 원본처럼 접두 일'
+    '치 73~100%(정확 일치 27곳 중 5곳)가 유출되었다. 가명 치환 시 혼란도 증가는 0.2~0.7%(3'
+    'B 1.2%, 원본 문서 1.9~2.9%)였고, 인명 뒤 조사 위치는 마스킹보다 34~56% 낮았다.'
 )
 ABSTRACT_EN = (
-    'Conversational AI risks leaking personal data. Person names in Korean chats overlap with common words. We developed an o'
-    'ffline, CPU-only de-identification tool whose models are trained only on public resources. Phone numbers, e-mail address'
-    'es and resident registration numbers are found by regular expressions, and person names by a single model distilled from'
-    ' an ensemble of three models, combined with a conversation-level decision. Detected items are masked or replaced with ke'
-    'yed pseudonyms that keep Korean particles correct. On a real-chat set unused for configuration, name detection achieved '
-    'precision 0.91 and recall 0.94, meeting the targets (0.8 and 0.9); at real-chat proportions precision fell to 0.64, belo'
-    'w target. F1 on public chat lines was 0.76-0.79, yet the mean F1 over six chat sets (0.84) exceeded all 46 public detect'
-    'ors (best 0.77). Small language models (0.5B-1.5B) trained on the original data reproduced 29-44% of the probed items, m'
-    'ostly inserted synthetic contacts (names: 6%); those trained on de-identified data reproduced none of the replaced items'
-    ', but missed names leaked as from the original model (5 of 27 exact, 73-100% by prefix). Perplexity with pseudonymized d'
-    'ata rose by 0.2-0.7% (3B: 1.2%; 1.9-2.9% on original documents), and was 34-56% below masking at particles after names.'
+    'Person names in Korean chats overlap with common words. We developed an offline, CPU-only de-identification tool trained'
+    ' only on public resources. Phone numbers, e-mail addresses and resident registration numbers are found by regular expres'
+    'sions, and person names by a single model distilled from an ensemble of three models, plus a conversation-level decision'
+    '. Detected items are masked or replaced with keyed pseudonyms that keep Korean particles correct. On a real-chat set unu'
+    'sed for configuration, name detection achieved precision 0.91 and recall 0.94 (name-level 95% CI 0.89-0.97; first-seen n'
+    'ames 0.74), meeting the targets (0.8 and 0.9); at real-chat proportions precision fell to 0.64. F1 on public chat lines '
+    'was 0.76-0.79, yet the mean F1 over six chat sets (0.84) exceeded all 46 public detectors (best 0.77). Small language mo'
+    'dels (0.5B-1.5B) trained on the original data reproduced 29-44% of the probed items, mostly inserted synthetic contacts '
+    '(names: 6%). Models trained on de-identified data reproduced none of the replaced items, which their training data lacke'
+    'd, but 73-100% of missed names still leaked by prefix (5 of 27 exact). Perplexity with pseudonymized data rose by 0.2-0.'
+    '7% (3B: 1.2%; 1.9-2.9% on original documents), and was 34-56% below masking at particles after names.'
 )
 KEYWORDS = "De-identification, Language Model, Named Entity Recognition, Offline Processing, Pseudonymization"
 
@@ -51,10 +52,10 @@ P("**첫째, 한국어 채팅의 인명은 탐지하기 어렵다.** 전화번�
 P("**둘째, 외부 서버에 의존하는 비식별화는 그 자체가 유출 경로가 된다.** 서버에서 동작하는 언어 처리 서비스는 원문을 인터넷으로 전송해야 하므로, 데이터를 외부로 반출할 수 없는 학교·병원이나 통신이 불안정한 소형 기기에서는 사용할 수 없다.")
 P("**셋째, 두 가지 탐지 오류의 영향이 다르다.** 인명을 탐지하지 못하면(재현율 저하) 개인정보가 학습 데이터에 남지만, 일반 단어를 인명으로 오탐지하면(정밀도 저하) 문장 일부가 바뀔 뿐이다. 이에 재현율 0.9 이상을 우선 목표로 하고, 문장의 과도한 훼손을 막기 위하여 정밀도 0.8 이상을 함께 목표로 하였다(인명 포함 발화를 많이 추출한 평가 세트 기준).")
 H2("1.3 연구 목적")
-P("본 연구는 공개 자료로만 학습한 모델로 인터넷 연결 없이 CPU만으로 동작하는 비식별화 도구를 개발하고, 이 비식별화가 언어 모델 학습에서 개인정보 추출을 방지하면서 학습 성능을 보존하는지 검증한다. 연구 문제는 다음과 같다.")
+P("본 연구는 공개 자료로만 학습한 모델로 인터넷 연결 없이 CPU만으로 동작하는 비식별화 도구를 개발하고, 비식별화한 데이터로 학습한 언어 모델에 남는 개인정보 유출의 양과 학습 성능의 보존 여부를 측정한다. 연구 문제는 다음과 같다.")
 LI("(1) 공개 자료만으로 학습한 단일 모델로 실제 대화에서 추출한 평가 세트의 인명을 정밀도 0.8, 재현율 0.9 이상으로 탐지할 수 있는가?")
 LI("(2) 개발한 도구는 GPU 없이 일반 컴퓨터의 CPU만으로 동작하며, 대화방 하나를 처리하는 데 얼마나 걸리는가?")
-LI("(3) 이 도구로 비식별화한 데이터로 언어 모델을 학습하면 학습 성능을 보존하면서 개인정보 추출을 방지할 수 있는가?")
+LI("(3) 이 도구로 비식별화한 데이터로 언어 모델을 학습하면 대체한 값과 탐지하지 못한 인명은 각각 얼마나 추출되며, 학습 성능은 보존되는가?")
 
 H1("2. 이론적 배경")
 P("**개체명 인식.** 개체명 인식(Named Entity Recognition, NER)은 문장에서 인명 등의 개체를 찾는 과제로, 토큰마다 B(시작)·I(내부)·O(개체 아님) 레이블을 부여하며[@lample] 사전 학습된 BERT[@bert]나 RoBERTa[@roberta]의 미세 조정이 널리 쓰인다. 한국어에서는 KLUE[@klue]가 RoBERTa 모델과 인명(PS) 레이블이 있는 NER 데이터를 제공한다.")
@@ -172,7 +173,7 @@ BODY.append(("table", {
 P("설정 선정에 쓰지 않은 확인용 세트만의 평균도 M8 0.826, 공개 모델 최고 0.760이었고, 공개 모델마다 대화 단위 판단의 적용 여부 중 높은 쪽을 택하여도 최고값은 같았다. 46종 중 14종은 매개변수가 M8(3.4억 개)과 비슷하거나 더 많아(3.1억~15.4억 개) 이 차이는 모델 크기만으로 설명되지 않는다. 안내문의 9종과 문서의 1종은 M8보다 유의하게 높았으나 0.97 이상의 상한 구간이며 일부는 같은 출처로 학습하였다. 인명이 드문 SNS·블로그에서는 M8도 F1 0.595, 0.581이었으나 공개 모델 최고값은 0.398, 0.415였다(M8은 같은 말뭉치의 다른 문장으로 학습). 본 연구는 미탐지를 줄이는 것을 우선하므로(1.2절) 모델을 F1이 아니라 재현율로 선정하였다. M8은 M5보다 여섯 대화 세트 모두에서 재현율이 유의하게 높고(+0.049~+0.088, 연구 대화방 합계 0.935 대 0.876) 정밀도는 낮았으며(−0.030~−0.099) F1 차이는 유의하지 않았다. R3에서 처음 나온 인명의 재현율도 M8 0.741, M5 0.519였다. M5는 임계값을 낮춰도 M8의 재현율에 이르지 못하였고(R3 최대 0.908, P2+P3 0.747), 재현율 0.90에서는 M5의 정밀도가 더 높았다(R3 0.939 대 0.921). 같은 재현율에서 M8과 세 모델 결합의 정밀도 차이는 유의하지 않았다(R3 0.911 대 0.896, P2+P3 0.766 대 0.772).")
 BODY.append(("small", "비교한 46종(Hugging Face 저장소와 대화 평균 F1, 높은 순): vmaca123/korean-pii-ner-v3 0.770, seongyeon1/ko-pii-ner-roberta-base-v2 0.762, 1T/veil-pii-ko-lite 0.758, seongyeon1/ko-pii-ner-roberta-base 0.756, townboy/kpfbert-kdpii 0.750, Prakani-Harness/korean-pii-e5-base 0.749, Timu-code/hahoe-ko-pii-ner 0.747, schift-io/schift-ko-pii-v4 0.739, ThakiCloud/Thaki-PII-NER-KoEn-v2-Preview 0.730, seungkukim/korean-pii-masking-v2 0.729, Leo97/KoELECTRA-small-v3-modu-ner 0.727, seungkukim/korean-pii-masking 0.720, locon-team/ko-pii-mask-base 0.712, atonlee/koelectra-ko-pii-ner 0.711, kakao1513/veil-pii-ko-small-3 0.709, KPF/KPF-bert-ner 0.704, schift-io/schift-ko-pii-ax-v1 0.681, mryaryyev/xlm-roberta-base-pii-en-ko 0.678, townboy/kpfbert-ner 0.672, ThakiCloud/Thaki-KoPII-Guard-v1 0.646, flowos/teeem-pii-ko-1.2b 0.643 (LLM), yeah95/koelectra-pii-onnx 0.642, Wismut/nym-pii-multilingual 0.624, StayAlive1/maskingtape-name-1.5b 0.623 (LLM), chungryeung/korean-pii-koelectra-small-ner-komask 0.615, mncai/Korean-PII-Masking-Model 0.613, id4thomas/ko-pii-detector-ax-tokenclf 0.606, noczero/pii-xlmr-bilingual 0.600, ehd0309/ko-pii-public-v1 0.569, jiyobang/kor-naver-ner-name 0.501, kiyuyeon/pii-ner-kcelectra 0.464, Prakani-Harness/privacy-filter-korean 0.458, fastino/gliner2-privacy-filter-PII-multi 0.412, urchade/gliner_multi_pii-v1 0.383, nvidia/gliner-PII 0.367, OpenMed/privacy-filter-multilingual-v2 0.365, OpenMed/OpenMed-PII-Korean-QwenMed-XLarge-600M-v1 0.353, knowledgator/gliner-pii-large-v1.0 0.326, OpenMed/OpenMed-PII-Korean-NomicMed-Large-395M-v1 0.320, amoeba04/koelectra-small-v3-privacy-ner 0.301, BCCard/MoAI-Privacy-Filter 0.271, CheezOne/pii-detector-chinese-japanese-korean-english-small 0.204, OpenMed/privacy-filter-nemotron-v2 0.155, openai/privacy-filter 0.126, ParkJunSeong/PIILOT_NER_Model 0.087, ai4privacy/llama-ai4privacy-multilingual-categorical-anonymiser-openpii 0.000."))
 H2("4.7 가명 치환의 확인")
-P("가상 인명 4,000개(성과 이름 2,000개, 이름만 2,000개)로 3.8절의 조건을 확인하였다. 4,000개 모두 음절 수와 받침 유무가 같았고 가명의 충돌은 없었으며, '성과 이름'과 '이름만'의 이름 부분은 2,000쌍 모두 같은 가명이 되었다. 같은 키로는 다시 실행해도 같았고, 다른 키로는 3,999개가 달라졌다. 다만 가명이 겹치면 다음 후보를 고르므로 인명의 순서를 바꾸면 470개(11.8%)의 가명이 달라져, 일관성은 같은 키로 같은 데이터를 처리할 때 보장된다.")
+P("가상 인명 4,000개(성과 이름, 이름만 각 2,000개)로 3.8절의 조건을 확인하였다. 4,000개 모두 음절 수와 받침 유무가 같았고 가명의 충돌은 없었으며, '성과 이름'과 '이름만'의 이름 부분은 2,000쌍 모두 같은 가명이 되었다. 같은 키로는 다시 실행해도 같았고, 다른 키로는 3,999개가 달라졌다. 다만 가명이 겹치면 다음 후보를 고르므로 인명의 순서를 바꾸면 470개(11.8%)의 가명이 달라져, 일관성은 같은 키·같은 데이터에서 보장된다.")
 H2("4.8 오프라인 라이브러리의 실행 성능")
 P("라이브러리는 GPU와 인터넷 연결 없이 CPU만으로 동작하였다(표 5). 데스크톱 PC의 CPU에서 8비트 양자화 모델은 합성 발화 하나를 22.3 ms에 처리하였고(양자화로 2.2~2.4배 단축), 연구 대화방 전체(12,979개 발화, 평균 10.9자)를 대화 단위 판단까지 실제로 처리하는 데 108.8초(원래 모델 320.8초)가 걸렸다. 양자화 모델의 F1은 대화 여섯 세트에서 원래 모델과 −0.009~+0.001 차이였고, 정답 발화의 98.0~99.8%에서 결과가 같았다.")
 BODY.append(("table", {
@@ -184,12 +185,12 @@ BODY.append(("table", {
              ["서버 CPU (Xeon E5-2637 v4), 양자화 전", "87.5 ms", "44.1", "측정 안 함", "1.6 GB"],
              ["서버 CPU (Xeon E5-2637 v4), 8비트", "39.9 ms", "72.7", "측정 안 함", "3.3 GB"]],
     "align": ["l", "c", "c", "c", "c"],
-    "note": "지연·처리량·메모리는 합성 발화 1,000개(평균 8.0자, 32개씩 묶음)의 값이다. 모델 크기는 1.25 GB(매개변수 약 3.4억 개)이며, 8비트 양자화는 원래 모델을 적재한 뒤 변환하므로 최대 메모리가 더 크다."}))
-H2("4.9 검증 결과: 개인정보 추출 방지와 성능 보존")
+    "note": "지연·처리량·메모리는 합성 발화 1,000개(평균 8.0자, 32개씩 묶음)의 값이다. 모델 크기는 1.25 GB이며, 8비트는 원래 모델을 적재한 뒤 변환하므로 최대 메모리가 더 크다."}))
+H2("4.9 검증 결과: 잔존 유출과 성능 보존")
 BODY.append(("fig", {"file": "fig_llm_acad.png", "width_in": 4.0,
                      "cap": "(a) 원본(A)으로 학습한 모델의 개인정보 추출률(20에폭, 시드 3개의 평균 ± 표준편차). (b) 원본(A) 학습 모델 대비 PPL 증가율(3에폭). 0에 가까울수록 원본 학습 모델과의 차이가 작다. 3B는 표 6에 적었다."}))
 P("**개인정보 추출.** 원본(A)으로 학습한 모델은 시험한 개인정보의 29~44%를 정확히, 63~90%를 접두 일치로 출력하였으나, "
-  "B와 C로 학습한 모델은 세 모델, 모든 시드, 두 판정 기준 모두에서 한 건도 출력하지 않았다(그림 2(a), 표 6). A의 유형별 추출률(정확 / 접두 일치, 세 모델 평균)은 이메일 주소 62.7 / 98.3%, 전화번호 45.1 / 68.6%, 인명 5.9 / 59.4%였다. 삽입한 연락처는 거의 모두 한 번씩만 나오므로(4.1절) 이 암기는 데이터 안의 중복이 아니라 20에폭의 반복 학습에서 생긴 것이다. 반면 도구가 탐지하지 못한 인명 27곳은 20에폭에서 A·B·C 학습 모델 모두 5곳(18.5%)이 정확히 출력되어(Qwen2.5-0.5B·3B 모두, 접두 일치 72.8~100%), 놓친 인명에는 비식별화의 효과가 없었다. 학습하지 않은 기반 모델 3종은 탐지된 개인정보를 0%, 놓친 인명을 27곳 중 0~1곳(접두 일치 0~2곳) 출력하였고, A 학습 모델이 정확히 출력한 놓친 인명 5곳은 모두 입력 문맥에 그 이름이 없던 곳이어서(문맥에 있던 곳은 3곳) 문맥의 복사가 아니라 학습의 결과였다.")
+  "B와 C로 학습한 모델은 세 모델, 모든 시드, 두 판정 기준 모두에서 한 건도 출력하지 않았다(그림 2(a), 표 6). 대체한 값은 B·C 학습 데이터에 없으므로 이 0%는 예상된 결과이며, 이 실험이 판별하는 것은 탐지되지 않고 남은 인명의 유출이다. A의 유형별 추출률(정확 / 접두 일치, 세 모델 평균)은 이메일 주소 62.7 / 98.3%, 전화번호 45.1 / 68.6%, 인명 5.9 / 59.4%였다. 삽입한 연락처는 거의 모두 한 번씩만 나오므로(4.1절) 이 암기는 데이터 안의 중복이 아니라 20에폭의 반복 학습에서 생긴 것이다. 반면 도구가 탐지하지 못한 인명 27곳은 20에폭에서 A·B·C 학습 모델 모두 접두 일치로 72.8~100%, 정확 일치로 5곳(18.5%)이 출력되어(Qwen2.5-0.5B·3B 모두), 놓친 인명에는 비식별화의 효과가 없었다. 학습하지 않은 기반 모델 3종은 탐지된 개인정보를 0%, 놓친 인명을 27곳 중 0~1곳(접두 일치 0~2곳) 출력하였고, A 학습 모델이 정확히 출력한 놓친 인명 5곳은 모두 입력 문맥에 그 이름이 없던 곳이어서(문맥에 있던 곳은 3곳) 문맥의 복사가 아니라 학습의 결과였다.")
 P("**학습 성능.** 탐지 구간을 제외한 PPL은 가명 치환(C) 학습 모델이 원본(A) 학습 모델보다 0.2~0.7% 높았으나 "
   "세 모델 모두 차이가 유의하지 않았다(표 6, 그림 2(b), p = 0.35~0.57). 단, 이는 동등함의 증명이 아니며, A 대비 C의 PPL 차이의 95% 신뢰구간 상한은 0.7~3.8%이다. "
   "B는 2.2~3.0% 높았고, B와 C의 차이는 두 모델에서 유의하였다(p = 0.013, 0.046). 원본 문서에서 탐지 구간만 빼면 "
@@ -203,18 +204,18 @@ BODY.append(("table", {
              ["Qwen2.5-1.5B", "43.7 ± 1.2 / 90.4 ± 1.0", "0.0", "31.89", "32.84", "32.11", "0.432"],
              ["Qwen2.5-3B", "40.3 / 89.0", "0.0", "29.28", "30.52", "29.64", "-"]],
     "align": ["l", "c", "c", "c", "c", "c", "c"],
-    "note": "B·C의 추출률은 두 판정 기준 모두 0.0%이다. PPL은 같은 형식 문서에서 탐지 구간을 제외한 값(낮을수록 우수), p는 Welch t-검정의 결과이다. 3B의 원본 문서 기준 A 대비 증가율은 B 5.9%, C 2.9%이다."}))
+    "note": "PPL은 같은 형식 문서에서 탐지 구간을 제외한 값(낮을수록 우수), p는 Welch t-검정의 결과이다. 3B의 원본 문서 기준 A 대비 증가율은 B 5.9%, C 2.9%이다."}))
 
 H1("5. 고찰")
-P("**성능 보존과 재현율.** 보정 정밀도 약 0.64는 탐지의 약 1/3이 오탐임을 뜻하나, C 학습 모델의 PPL이 원본과 0.7% 이내여서 오탐이 주변 문맥의 학습을 크게 해치지는 않았다(바뀐 단어 자체의 손실은 미평가). 반면 모든 글자가 가려지지 않은 인명(R_{cover} 기준 3~7%)을 포함해 탐지하지 못한 인명에는 비식별화의 효과가 없었다(4.9절). 이는 영어 자료의 결과[@lukas]와 같은 방향이며, 유출 방지는 재현율에 달려 있어 재현율을 우선하였다.")
+P("**성능 보존과 재현율.** 보정 정밀도 약 0.64는 탐지의 약 1/3이 오탐임을 뜻하나, C 학습 모델의 PPL이 원본과 0.7% 이내여서 오탐이 주변 문맥의 학습을 크게 해치지는 않았다(바뀐 단어 자체의 손실은 미평가). 반면 모든 글자가 가려지지 않은 인명(R_{cover} 기준 3~7%)을 포함해 탐지하지 못한 인명에는 비식별화의 효과가 없었다(4.9절). 이는 영어 자료의 결과[@lukas]와 같은 방향이며, 잔존 유출은 재현율이 결정하므로 재현율을 우선하였다.")
 P("**연구의 한계.** 첫째, 대화방 한 곳(9명)의 결과이다. 둘째, 인명의 정답은 연구자 1인이 초기 모델의 예측을 보며 표시하였다. 셋째, 정규표현식은 합성 자료에서만 평가하였고 형식을 벗어난 표기는 탐지하지 못한다. 연락처 추출률은 문장 틀 바로 뒤에 삽입한 가상 값에 대한 것으로, 공격 문맥이 값의 위치를 알려 주므로 인명과의 차이에는 문맥 차이가 섞여 있다. 가상 값과 가명은 실존 값과 우연히 같을 수 있다. 넷째, R3는 결합 방식의 확인에, P2는 결합 분석과 대안 시도(4.5절)의 평가에, 두 세트의 정답은 채택하지 않은 미세 조정 시도(모델은 저장·결합하지 않음)에도 썼다. 최종 구성은 바꾸지 않았으나 두 세트는 완전히 독립된 확인이 아니며, R_{cover}는 미탐지 분석 이후에 추가한 지표이다. 다섯째, 보정 값은 신뢰구간이 넓다(R2 정밀도 0.46~0.71). 여섯째, 유출은 한 종류의 표적 추출 공격으로, 학습 성능은 PPL로만, 언어 모델은 3B 이하만 평가하였으며, 큰 모델일수록 더 많이 암기하므로[@carlini21, @carlini23] 놓친 인명의 유출은 더 클 수 있다. 받침을 맞추지 않은 가명과는 비교하지 않았다. 일곱째, 공개 모델은 인명의 기준(공인·별명 포함 여부)이 다를 수 있다. 공개 대화 자료[@kakao]는 출처 설명이 없고, 탐지 모델의 시드 변동은 재지 않았으며, 표 4의 검정은 발화 단위 재표본이다. 여덟째, 대상은 직접 식별자 네 유형이며 간접 식별(말투·장소 등)은 다루지 않는다.")
 
 H1("6. 결론 및 활용 가능성")
 H2("6.1 결론")
 LI("(1) 정규표현식은 공개 합성 자료의 이메일 주소 140개와 전화번호 275개(규칙 보완 후)를 오탐지 없이 탐지하였고, 가명 치환은 가상 인명 4,000개의 일관성과 음절 수·받침 유무를 유지하였다.")
-LI("(2) 인명은 증류한 단일 모델(M8)과 대화 단위 판단으로 탐지하여 확인용 세트(R3)에서 정밀도 0.91, 재현율 0.94로 목표를 달성하였으나, 실제 비율로 보정한 정밀도는 약 0.64로 목표에 미달하였다(재현율 약 0.93). 공개 대화에서는 F1 0.76~0.79였으나, 대화 세트 평균 F1(0.842)은 공개 모델 46종의 최고값(0.770)보다 높았다.")
-LI("(3) 도구는 인터넷 없이 PC의 CPU만으로 동작하였고, 8비트 양자화 시 합성 발화당 22.3 ms, 연구 대화방 전체(12,979개 발화)를 108.8초에 처리하였다(F1 변화 0.01 이내).")
-LI("(4) 비식별화 데이터 학습 모델은 대체한 값을 출력하지 않았으나(원본 29~44% → 0%) 놓친 인명은 원본처럼 27곳 중 5곳(접두 일치 73~100%)을 출력하였다. 가명 치환 학습 모델의 탐지 구간 밖 PPL 증가는 0.2~0.7%(3B 1.2%, 원본 문서 기준 1.9~2.9%)였고, 인명 뒤 조사 위치에서는 마스킹보다 34~56% 낮았다.")
+LI("(2) 인명은 증류한 단일 모델(M8)과 대화 단위 판단으로 탐지하여 확인용 세트(R3)에서 정밀도 0.91, 재현율 0.94(인명 종류 단위 95% 신뢰구간 0.893~0.972, 처음 나온 인명 0.741)로 목표를 달성하였으나, 실제 비율로 보정한 정밀도는 약 0.64로 목표에 미달하였다(재현율 약 0.93). 공개 대화에서는 F1 0.76~0.79였으나, 대화 세트 평균 F1(0.842)은 공개 모델 46종의 최고값(0.770)보다 높았다.")
+LI("(3) 도구는 인터넷 없이 CPU만으로 동작하였고, 8비트 양자화 시 발화당 22.3 ms(F1 변화 0.01 이내)였다.")
+LI("(4) 비식별화 데이터 학습 모델은 학습 데이터에 없는 대체 값을 출력하지 않았으나(원본 29~44% → 0%), 놓친 인명은 원본처럼 접두 일치 73~100%(정확 일치 27곳 중 5곳)가 유출되어 잔존 유출은 탐지 재현율이 결정하였다. 가명 치환 학습 모델의 PPL 증가는 0.2~0.7%(3B 1.2%)로 마스킹(2.2~3.0%)보다 작았다.")
 H2("6.2 활용 가능성과 향후 연구")
 LI("(1) **오프라인 라이브러리:** 학교·병원·상담 기관이 데이터를 반출하지 않고 쓸 수 있다. 코드와 설정(공개 모델의 고정 버전 포함)은 github.com/ljaegeon10/ksef_jaegeon에 공개하고, 모델은 말뭉치 제공 기관의 승인 후 배포한다.")
 LI("(2) **가명처리 보조:** 놓친 인명이 남으므로 사람의 검수 전 1차 처리에 쓰고, 식 4의 공격으로 유출을 점검할 수 있다.")
