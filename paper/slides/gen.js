@@ -307,7 +307,7 @@ function table(s, rows, o) {
     item(s, 0.6 + (i % 2) * 3.85, 1.75 + Math.floor(i / 2) * 2.55, 3.5, h, t, { headSize: 22, fontSize: 18, h: 1.5 }));
   s.addShape(pres.shapes.LINE, { x: 8.3, y: 1.6, w: 0, h: 4.95, line: { color: K.accent5, width: 0.75 }, objectName: "divider" });
   T(s, "한계", { x: 8.6, y: 1.6, w: 4.1, h: 0.45, fontSize: 20, bold: true, valign: "bottom" });
-  L(s, [{ t: "대화방 1곳, 정답 표시 1인" }, { t: "실제 비율로 보정한 정밀도는 약 0.64로 목표 미달" }, { t: "놓친 인명은 비식별화해도 원본만큼 출력 (27곳 중 5곳)" }, { t: "언어 모델은 소형(0.5B~1.5B)만 시험" }],
+  L(s, [{ t: "대화방 1곳, 정답 표시 1인" }, { t: "실제 비율로 보정한 정밀도는 약 0.64로 목표 미달" }, { t: "놓친 인명은 비식별화해도 원본만큼 출력 (27곳 중 5곳)" }, { t: "언어 모델은 3B 이하만 시험 (3B는 시드 1개)" }],
     { x: 8.6, y: 2.25, w: 4.13, h: 2.4, fontSize: 17 });
   T(s, "향후 연구", { x: 8.6, y: 4.75, w: 4.1, h: 0.45, fontSize: 20, bold: true, valign: "bottom" });
   L(s, [{ t: "여러 대화방·소형 기기 검증" }, { t: "다른 유형과 언어로 확장" }],
