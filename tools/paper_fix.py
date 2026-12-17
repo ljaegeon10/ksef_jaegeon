@@ -26,6 +26,9 @@ factor  (GPU 몇 분) 대화 단위 판단의 요소별 효과 (M8)
   [12] 임계값(0.5, 0.8) x 전파(끔, 켬) x 배제(끔, 켬) 8가지의 P/R/F1 과 최종 구성과의 짝지은 차이
   [13] 상수(전파 3회·0.5, 배제 5회·0.3)를 바꿨을 때의 P/R/F1
   [14] 대화의 앞 N 개 발화만으로 목록을 만들었을 때 (대화가 짧으면 효과가 얼마나 줄어드는가)
+forms   (GPU 10분쯤, 상위 공개 모델을 다시 받는다) 인명의 형태에 따라 재현율이 어떻게 다른가
+  [20] 정답 인명을 뒤에 붙은 말로 나눔(단독 / 호격 '아·야' / 접미사 '-이' / 조사 / 호칭 / 그 밖)
+       -> 형태별 재현율: M8·M5(최종 구성), M8 단독, 상위 공개 모델(같은 후처리와 대화 단위 판단)
 facts   (모델 불필요, 1분 안쪽) 논문 문장의 사실 확인: 있음/없음과 개수만
   [15] 탐지 모델 폴더마다 학습 자료의 구성(파일별 문장 수)과 '연구 대화방을 학습에 썼는가'
   [16] 연구 대화방 정답으로 미세 조정한 실험(ft)을 돌린 흔적, 저장된 언어 모델의 수
@@ -646,8 +649,9 @@ def cmd_curve(a):
         op.probs["결합"] = {d: avg_probs([op.probs[k][d] for k in ("M5", "M6", "M7")]) for d in op.corpora}
     labs = [k for k in ("M8", "M5", "결합") if k in op.probs]
     groups = _groups(have)
+    each = [(f"{n} (확인용)", [n]) for n in ("P2", "P3") if n in have]  # (나) 에서는 P2, P3 도 따로 본다
     for lab in labs:
-        op.scan(lab, [m for _, m in groups])
+        op.scan(lab, [m for _, m in groups + each])
     section("[10] 임계값별 P / R / F1  (왼쪽: 발화 단위만, 오른쪽: 최종 구성 = 전파 3회·0.5 + 배제 5회·0.3)")
     for glab, members in groups:
         print(f"  -- {glab}")
@@ -675,7 +679,7 @@ def cmd_curve(a):
                       f"차이 P {df[0][0]:+.3f} [{df[0][1]:+.3f}, {df[0][2]:+.3f}]  R {df[1][0]:+.3f} [{df[1][1]:+.3f}, {df[1][2]:+.3f}]  "
                       f"F1 {df[2][0]:+.3f} [{df[2][1]:+.3f}, {df[2][2]:+.3f}]", flush=True)
     print("  (나) 세트마다 재현율을 M8(임계값 0.8)에 맞춘 임계값 (그 세트를 보고 맞춘 값이라 상대 모델에 유리)")
-    for glab, members in groups:
+    for glab, members in groups + each:
         tgt = op.prf("M8", TH_FINAL, members)
         for lab in others:
             th = op.th_for_recall(lab, members, tgt[1])
@@ -687,6 +691,11 @@ def cmd_curve(a):
             fa, _, fb, _, df = paired(Ga, Pa, Pb, a.boot)
             print(f"     {glab:<15} M8 P {fa[0]:.3f} R {fa[1]:.3f}   {lab} @{th:.2f} P {fb[0]:.3f} R {fb[1]:.3f}   "
                   f"정밀도 차이 {df[0][0]:+.3f} [{df[0][1]:+.3f}, {df[0][2]:+.3f}]", flush=True)
+    if "R3" in have:
+        print("  (곡선용) R3, 최종 구성, 임계값 0.05 간격의 재현율 / 정밀도")
+        for lab in labs:
+            sc = op.scans[lab]
+            print(f"  {lab:<3} " + "  ".join(f"{k / 100:.2f}:{sc[k][('R3',)][1]:.3f}/{sc[k][('R3',)][0]:.3f}" for k in range(5, 100, 5)), flush=True)
     print("  (다) 재현율 0.90, 0.94 이상이 되는 가장 높은 임계값에서의 정밀도")
     for glab, members in groups[:2]:
         for lv in (0.90, 0.94):
@@ -735,6 +744,101 @@ def cmd_factor(a):
         print(f"  {'전체 ' + str(n_all) if n is None else '앞 ' + str(n):<11}  " + "   ".join(cells), flush=True)
     base = [f"{glab} {x[0]:.3f} / {x[1]:.3f} / {x[2]:.3f}" for glab, m in rg for x in [op.prf("M8", TH_FINAL, m, None, None)]]
     print(f"  {'목록 없음':<11}  " + "   ".join(base))
+
+
+# ---------------------------------------------------------------- forms
+_HON = ["선생님", "교수님", "할머니", "할아버지", "언니", "오빠", "누나", "형님", "선배", "이모", "삼촌", "엄마", "아빠", "대리", "과장",
+        "팀장", "부장", "사장", "대표", "쌤", "샘", "형", "씨", "님", "군", "양"]
+_SUF_I = ["이가", "이는", "이도", "이랑", "이한테", "이를", "이의", "이만", "이에게", "이와", "이하고", "이보다", "이처럼", "이까지", "이부터"]
+_PART = ["이라고", "라고", "이랑", "랑", "으로", "로", "이나", "나", "한테", "에게", "께", "보다", "처럼", "까지", "부터", "하고", "에서",
+         "이야", "이네", "이다", "이지", "이고", "이면", "이요", "가", "이", "은", "는", "을", "를", "의", "도", "만", "와", "과", "에"]
+FORMS = ["단독", "호격 (아·야)", "접미사 '-이' + 조사", "조사", "호칭", "그 밖 (다른 말이 붙음)"]
+
+
+def _hg(ch):
+    return "가" <= ch <= "힣"
+
+
+def name_form(t, e):
+    """정답 인명의 끝 위치 e 뒤에 무엇이 붙었는지로 형태를 정한다 (규칙으로 나눈 근사)."""
+    after = t[e:]
+    rest = after[1:] if after[:1] == " " else after
+    for h in _HON:
+        if rest.startswith(h):
+            nxt = rest[len(h):len(h) + 1]
+            if len(h) > 1 or not nxt or not _hg(nxt) or nxt in "이가은는을를도랑야아":
+                return "호칭"
+    if not after or not _hg(after[0]):
+        return "단독"
+    done = lambda p: after.startswith(p) and not (len(after) > len(p) and _hg(after[len(p)]))  # noqa: E731
+    if done("아") or done("야"):
+        return "호격 (아·야)"
+    if any(done(p) for p in _SUF_I):
+        return "접미사 '-이' + 조사"
+    if any(done(p) for p in _PART):
+        return "조사"
+    return "그 밖 (다른 말이 붙음)"
+
+
+def cmd_forms(a):
+    import torch
+    from final_compare import post
+    device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
+    sets = load_sets(a.data)
+    corpora = {}
+    for _, d, corpus, _, _ in sets:
+        corpora.setdefault(d, corpus)
+    section("[20] 인명의 형태별 재현율 (정확히 일치 / 겹치면 맞음). 형태는 정답 인명 뒤에 붙은 말로 나눈 근사")
+    preds = final_preds([("M8", a.m8), ("M5", a.m5)], corpora, device)
+    if "M8" not in preds:
+        raise SystemExit("M8 모델 폴더가 없습니다")
+    solo = all_probs([("M8", a.m8)], corpora, device)
+    from combo_search import decode
+    preds["M8 단독"] = {d: decode(c, solo["M8"][d], 0.5, post) for d, c in corpora.items()}
+    if a.pub:
+        import hub_models as HM
+        for key in [k for k in a.pub.split(",") if k]:
+            try:
+                hub = HM.load(key, device)
+                preds[key] = {d: room_opt(c, [post(t, sp) for t, sp in zip(c, hub.predict(c))], PROP, DROP) for d, c in corpora.items()}
+                print(f"  계산: 공개 모델 {key} (같은 후처리 + 대화 단위 판단)", flush=True)
+                del hub
+            except Exception as e:  # noqa: BLE001  모델 하나가 실패해도 나머지는 잰다
+                print(f"  (공개 모델 {key}: 불러오지 못함, 건너뜀: {type(e).__name__}: {str(e)[:160]})", flush=True)
+            if device.startswith("cuda"):
+                torch.cuda.empty_cache()
+    have = {n: (d, c, idx, G) for n, d, c, idx, G in sets}
+    groups = [("R3 (확인용)", ["R3"]), ("P2+P3 (확인용)", ["P2", "P3"]), ("R1+R2+R3", ["R1", "R2", "R3"]), ("P1+P2+P3", ["P1", "P2", "P3"])]
+    labs = list(preds)
+    for glab, members in groups:
+        if not all(m in have for m in members):
+            continue
+        cnt = {f: 0 for f in FORMS}
+        hit = {lab: {f: [0, 0] for f in FORMS} for lab in labs}
+        for m in members:
+            d, corpus, idx, G = have[m]
+            for i, g in zip(idx, G):
+                t = corpus[i]
+                for s, e in g:
+                    f = name_form(t, e)
+                    cnt[f] += 1
+                    for lab in labs:
+                        P = preds[lab][d][i]
+                        hit[lab][f][0] += (s, e) in {tuple(x) for x in P}
+                        hit[lab][f][1] += any(ps < e and s < pe for ps, pe in P)
+        tot = sum(cnt.values())
+        print(f"  -- {glab}: 정답 인명 {tot}개")
+        print(f"  {'형태':<22} {'수':>5}  " + "  ".join(f"{lab:<13}" for lab in labs))
+        for f in FORMS + ["전체"]:
+            n = tot if f == "전체" else cnt[f]
+            if not n:
+                continue
+            cells = []
+            for lab in labs:
+                ex = sum(v[0] for v in hit[lab].values()) if f == "전체" else hit[lab][f][0]
+                ov = sum(v[1] for v in hit[lab].values()) if f == "전체" else hit[lab][f][1]
+                cells.append(f"{ex / n:.3f} / {ov / n:.3f}")
+            print(f"  {f:<22} {n:>5}  " + "  ".join(f"{c:<13}" for c in cells), flush=True)
 
 
 # ---------------------------------------------------------------- facts
@@ -799,13 +903,14 @@ def cmd_numbers(a):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["numbers", "names", "int8", "curve", "factor", "facts"])
+    ap.add_argument("cmd", choices=["numbers", "names", "int8", "curve", "factor", "facts", "forms"])
     ap.add_argument("--data", default=r"C:\ksef_data")
     ap.add_argument("--root", default=None, help="results 폴더와 eval_*.json 이 있는 곳 (기본: 저장소 폴더)")
     ap.add_argument("--m8", default="./ner_v16_distill")
     ap.add_argument("--m5", default="./ner_v11_nikl")
     ap.add_argument("--m6", default="./ner_v13_ps")
     ap.add_argument("--m7", default="./ner_v14_sns")
+    ap.add_argument("--pub", default="vm,seong2,veil", help="forms: 함께 잴 공개 모델의 키 (tools/hub_models.py), 쉼표로. 빈 값이면 공개 모델 없이")
     ap.add_argument("--speakers", default=None, help="카카오톡 내보내기 파일·폴더 (보낸 사람 이름을 읽어 수만 센다)")
     ap.add_argument("--boot", type=int, default=2000)
     ap.add_argument("--room-only", action="store_true", help="int8: 연구 대화방 세트만 (공개 대화 2만 발화는 건너뜀)")
@@ -819,7 +924,7 @@ def main():
             st.reconfigure(errors="replace")
         except (AttributeError, ValueError):
             pass
-    {"numbers": cmd_numbers, "names": cmd_names, "int8": cmd_int8, "curve": cmd_curve, "factor": cmd_factor, "facts": cmd_facts}[a.cmd](a)
+    {"numbers": cmd_numbers, "names": cmd_names, "int8": cmd_int8, "curve": cmd_curve, "factor": cmd_factor, "facts": cmd_facts, "forms": cmd_forms}[a.cmd](a)
 
 
 if __name__ == "__main__":
