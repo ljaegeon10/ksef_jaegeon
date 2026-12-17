@@ -1169,9 +1169,9 @@ def main():
         run(["run_all.py", "--profile", "kakao", "--abc-dir", out, "--models", "qwen2.5-3b", "--seeds", "1", "--missed-gold", gold,
              "--ner-metrics", "./ner_v16_distill/ner_metrics.json", "--micro-batch", "1"], "llm3b_run")
     elif job == "paperfix":  # 논문 보강용 숫자를 한 번에 (재기만 하고 고르지 않음, 숫자만 출력). 자세한 항목은 tools/paper_fix.py
-        if step not in ("numbers", "names", "int8", "curve", "factor", "facts", "forms", "basectl", "particle", "batchim"):
+        if step not in ("numbers", "names", "int8", "curve", "factor", "facts", "forms", "basectl", "particle", "batchim", "residual"):
             raise SystemExit("사용법: steps.py paperfix numbers | names [카카오톡 내보내기 파일·폴더] | int8 | curve | factor | facts | forms | "
-                             "basectl [train] | particle [all] | batchim [data] [all] [extract]")
+                             "basectl [train] | particle [all] | batchim [data] [all] [extract] | residual [train]")
         log = "eval_paperfix_" + step
         open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
         if step == "basectl":  # 추출 공격의 대조군: 미세 조정하지 않은 기반 모델에 같은 표적·같은 문맥 (+ train: 원본으로 한 번 학습해 같은 표)
@@ -1197,6 +1197,16 @@ def main():
                 cmd += ["--models", "all"]
             if "extract" in opts:
                 cmd += ["--extract"] + (["--missed-gold", gold] if os.path.exists(gold) else [])
+            run(cmd, log)
+            return
+        if step == "residual":  # 인명 추출 위치 100곳을 '같은 이름이 B·C 학습 데이터에 남은 횟수'와 '정답 대조'로 나눠 센다 (train: 0.5B 로 A·B·C 학습해 층별 추출률)
+            out, gold = D + r"\ksef_m8", D + r"\gold_missed\gold_train.json"
+            need(os.path.join(out, "stats.json"))
+            cmd = ["tools/residual_probe.py", "--abc-dir", out, "--micro-batch", "2"]
+            if os.path.exists(gold):
+                cmd += ["--missed-gold", gold]
+            if len(sys.argv) > 3 and sys.argv[3] == "train":
+                cmd += ["--train", "qwen2.5-0.5b"]
             run(cmd, log)
             return
         if step == "particle":  # 인명 바로 뒤 조사 위치의 PPL: 논문 설정으로 3에폭까지만 다시 학습해 잰다 (모델은 저장하지 않음). all = 세 모델
