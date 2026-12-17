@@ -202,7 +202,7 @@ function table(s, rows, o) {
    ["PC 안에만 보관", "탐지 모델 학습에는 쓰지 않음"]].forEach(([v, l], i) => big(s, 0.6 + i * 4.18, 1.45, 3.9, v, l, { size: 28, labelSize: 14, lh: 0.4 }));
   s.addShape(pres.shapes.LINE, { x: 0.6, y: 2.95, w: 12.13, h: 0, line: { color: K.accent5, width: 0.75 }, objectName: "rule" });
   L(s, [{ t: "개발용", b: true }, { t: "설정을 고르는 데 사용", l: 1 },
-        { t: "확인용", b: true }, { t: "설정을 고르는 데 쓰지 않고, 정한 뒤 한 번씩 측정", l: 1 },
+        { t: "확인용", b: true }, { t: "설정을 고르는 데 쓰지 않음 (결과로 설정을 바꾸지 않음)", l: 1 },
         { t: "보정", b: true }, { t: "실제 대화방 비율로도 다시 계산", l: 1 }],
     { x: 0.6, y: 3.3, w: 4.4, h: 3.1, fontSize: 18.5 });
   table(s, [["세트", "출처", "규모 (인명 수)", "용도"],
