@@ -199,7 +199,7 @@ function table(s, rows, o) {
 {
   const s = slide("Ⅱ. 연구 방법", "데이터와 평가 세트");
   [["12,979개 발화", "단체 대화방 1곳 (오타·맞춤법 파괴 많음)"], ["9명 전원 동의", "연구 목적과 처리 방법을 설명"],
-   ["PC 안에만 보관", "탐지 모델 학습에는 쓰지 않음"]].forEach(([v, l], i) => big(s, 0.6 + i * 4.18, 1.45, 3.9, v, l, { size: 28, labelSize: 14, lh: 0.4 }));
+   ["PC 안에만 보관", "M8의 학습에는 쓰지 않음"]].forEach(([v, l], i) => big(s, 0.6 + i * 4.18, 1.45, 3.9, v, l, { size: 28, labelSize: 14, lh: 0.4 }));
   s.addShape(pres.shapes.LINE, { x: 0.6, y: 2.95, w: 12.13, h: 0, line: { color: K.accent5, width: 0.75 }, objectName: "rule" });
   L(s, [{ t: "개발용", b: true }, { t: "설정을 고르는 데 사용", l: 1 },
         { t: "확인용", b: true }, { t: "설정을 고르는 데 쓰지 않음 (결과로 설정을 바꾸지 않음)", l: 1 },
