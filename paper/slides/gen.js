@@ -121,7 +121,7 @@ function table(s, rows, o) {
   const s = pres.addSlide({ masterName: "TITLE", sectionTitle: "Ⅰ. 서론" });
   T(s, "KSEF 2027 National 국내분야   A2 로봇/인공지능", { x: 0.8, y: 0.9, w: 7.2, h: 0.35, fontSize: 14, color: C.accent2 });
   s.addText("한국어 대화 데이터를 위한\n오프라인 개인정보\n비식별화 도구 개발", { placeholder: "title" });
-  T(s, "언어 모델 학습에서의 개인정보 유출 방지와 성능 보존 검증", { x: 0.8, y: 4.05, w: 7.0, h: 0.8, fontSize: 17, color: C.text2 });
+  T(s, "언어 모델 학습에서의 잔존 유출 정량화와 성능 보존 검증", { x: 0.8, y: 4.05, w: 7.0, h: 0.8, fontSize: 17, color: C.text2 });
   T(s, "대일고등학교  이재건", { x: 0.8, y: 5.55, w: 7.0, h: 0.45, fontSize: 19, bold: true });
   chat(s, 8.75, 2.35, 4.0, [hl("민수"), tx("야 번호 "), hl("010-1234-5678")], "대화 원문", { h: 0.75, size: 16 });
   T(s, "↓", { x: 8.75, y: 3.2, w: 4.0, h: 0.55, fontSize: 22, color: C.accent3, align: "center", valign: "middle" });
@@ -291,7 +291,7 @@ function table(s, rows, o) {
       chartColors: [K.accent3, K.dk1], valAxisMinVal: 0, valAxisMaxVal: 4, valAxisMajorUnit: 1, valGridLine: grid(),
       showValue: true, dataLabelFormatCode: "0.0", dataLabelPosition: "outEnd", showLegend: true, legendPos: "b", objectName: "ppl chart" }));
   T(s, "원본 29~44% → 바꾼 값 0%", { x: 0.6, y: 5.7, w: 6.0, h: 0.45, fontSize: 21, bold: true, valign: "middle" });
-  T(s, [tx("단, 도구가 놓친 인명 27곳은 A·B·C 모두 18.5% 출력", { bold: true }), tx(" (Qwen2.5-0.5B)  → 재현율이 유출 방지를 결정", { color: K.dk2 })], { x: 0.6, y: 6.17, w: 12.13, h: 0.38, fontSize: 15, valign: "middle" });
+  T(s, [tx("단, 놓친 인명 27곳은 A·B·C 모두 접두 일치 72.8~76.5% 출력", { bold: true }), tx(" (정확 18.5%, 0.5B) → 잔존 유출은 재현율이 결정", { color: K.dk2 })], { x: 0.6, y: 6.17, w: 12.13, h: 0.38, fontSize: 15, valign: "middle" });
   T(s, [tx("가명 치환 +0.2~0.7%", { bold: true }), tx("  (원본 문서 기준 +1.9~2.0%)", { fontSize: 15, color: K.dk2 })], { x: 6.9, y: 5.7, w: 5.83, h: 0.45, fontSize: 21, valign: "middle" });
   note(s, "원본(A), 마스킹(B), 가명 치환(C) 데이터로 소형 언어 모델(sLLM, 0.5B~1.5B) 3종을 각각 학습 (시드 3개의 평균). 추출률은 20에폭, PPL은 3에폭에서 탐지 구간을 제외하고 계산. 원본 모델이 출력한 개인정보는 대부분 삽입한 가상 연락처(인명 6%)", 6.62, { h: 0.25, fontSize: 10.5 });
 }
@@ -301,13 +301,13 @@ function table(s, rows, o) {
   pres.addSection({ title: "Ⅳ. 결론" });
   const s = slide("Ⅳ. 결론", "결론 및 연구의 한계");
   [["(1) 정형 개인정보", "정규표현식으로 이메일·전화번호를 오탐지 없이 모두 탐지"],
-   ["(2) 인명 탐지", "확인용 R3에서 정밀도 0.91, 재현율 0.94로 목표 달성, 공개 모델 46종보다 높음"],
+   ["(2) 인명 탐지", "확인용 R3에서 정밀도 0.91, 재현율 0.94로 목표 달성(첫 등장 인명 0.74), 공개 모델 46종보다 높음"],
    ["(3) 속도", "CPU만으로 발화당 22.3 ms, 대화방 전체 실측 108.8초"],
-   ["(4) 검증", "바꾼 값 추출 29~44% → 0% (놓친 인명은 원본처럼 18.5%), PPL 차이 0.2~0.7%, 조사 자리는 마스킹보다 34~56% 낮음"]].forEach(([h, t], i) =>
+   ["(4) 검증", "바꾼 값 추출 29~44% → 0%, 놓친 인명은 원본처럼 접두 일치 73~100%, PPL 차이 0.2~0.7% (마스킹 2.2~3.0%)"]].forEach(([h, t], i) =>
     item(s, 0.6 + (i % 2) * 3.85, 1.75 + Math.floor(i / 2) * 2.55, 3.5, h, t, { headSize: 22, fontSize: 18, h: 1.5 }));
   s.addShape(pres.shapes.LINE, { x: 8.3, y: 1.6, w: 0, h: 4.95, line: { color: K.accent5, width: 0.75 }, objectName: "divider" });
   T(s, "한계", { x: 8.6, y: 1.6, w: 4.1, h: 0.45, fontSize: 20, bold: true, valign: "bottom" });
-  L(s, [{ t: "대화방 1곳, 정답 표시 1인" }, { t: "실제 비율로 보정한 정밀도는 약 0.64로 목표 미달" }, { t: "놓친 인명은 비식별화해도 원본만큼 출력 (27곳 중 5곳)" }, { t: "언어 모델은 3B 이하만 시험 (3B는 시드 1개)" }],
+  L(s, [{ t: "대화방 1곳, 정답 표시 1인" }, { t: "실제 비율로 보정한 정밀도는 약 0.64로 목표 미달" }, { t: "놓친 인명은 비식별화해도 원본만큼 출력 (접두 일치 73~100%)" }, { t: "언어 모델은 3B 이하만 시험 (3B는 시드 1개)" }],
     { x: 8.6, y: 2.25, w: 4.13, h: 2.4, fontSize: 17 });
   T(s, "향후 연구", { x: 8.6, y: 4.75, w: 4.1, h: 0.45, fontSize: 20, bold: true, valign: "bottom" });
   L(s, [{ t: "여러 대화방·소형 기기 검증" }, { t: "다른 유형과 언어로 확장" }],
