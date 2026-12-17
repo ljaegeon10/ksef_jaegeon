@@ -303,7 +303,7 @@ function table(s, rows, o) {
   [["(1) 정형 개인정보", "정규표현식으로 이메일·전화번호를 오탐지 없이 모두 탐지"],
    ["(2) 인명 탐지", "확인용 R3에서 정밀도 0.91, 재현율 0.94로 목표 달성, 공개 모델 46종보다 높음"],
    ["(3) 속도", "CPU만으로 발화당 22.3 ms, 대화방 전체 실측 108.8초"],
-   ["(4) 검증", "바꾼 값 추출 29~44% → 0% (놓친 인명은 원본처럼 18.5%), PPL 차이 0.2~0.7%"]].forEach(([h, t], i) =>
+   ["(4) 검증", "바꾼 값 추출 29~44% → 0% (놓친 인명은 원본처럼 18.5%), PPL 차이 0.2~0.7% (3B 1.2%)"]].forEach(([h, t], i) =>
     item(s, 0.6 + (i % 2) * 3.85, 1.75 + Math.floor(i / 2) * 2.55, 3.5, h, t, { headSize: 22, fontSize: 18, h: 1.5 }));
   s.addShape(pres.shapes.LINE, { x: 8.3, y: 1.6, w: 0, h: 4.95, line: { color: K.accent5, width: 0.75 }, objectName: "divider" });
   T(s, "한계", { x: 8.6, y: 1.6, w: 4.1, h: 0.45, fontSize: 20, bold: true, valign: "bottom" });
