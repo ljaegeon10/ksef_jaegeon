@@ -1182,6 +1182,8 @@ def main():
                 cmd += ["--missed-gold", gold]
             if len(sys.argv) > 3 and sys.argv[3] == "train":
                 cmd += ["--train", "qwen2.5-0.5b"]
+            if len(sys.argv) > 4:  # 직접 넣은 연락처 목록 파일 (PC 안): 연락처 추출률을 넣은 값과 그 밖으로 나눔, 연락처는 전부 잰다
+                cmd += ["--split", sys.argv[4], "--probe-n", "1000"]
             run(cmd, log)
             return
         if step == "particle":  # 인명 바로 뒤 조사 위치의 PPL: 논문 설정으로 3에폭까지만 다시 학습해 잰다 (모델은 저장하지 않음). all = 세 모델
