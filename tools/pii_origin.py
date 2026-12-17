@@ -59,3 +59,14 @@ if mine_path:
             except OSError: pass
         rest_e, rest_p = sorted(set(emails) - {e for e in emails if norm(e) in mine}), sorted(set(phones) - {p for p in phones if norm(p) in mine})
         print(f"[8] 목록에 없는 값 중 내보내기 원본에 있는 것: 이메일 {sum(e in text for e in rest_e)}/{len(rest_e)}, 전화 {sum(p in text for p in rest_p)}/{len(rest_p)}")
+
+# [9] 삽입 발화의 형태: 값만 있는 줄인지, 문장 틀이 있는지 (값은 [EMAIL]/[PHONE] 으로 가린 틀만 센다)
+cl = [t for t in lines if EMAIL_RE.search(t) or PHONE_RE.search(t)]
+masked = [PHONE_RE.sub("[PHONE]", EMAIL_RE.sub("[EMAIL]", t)).strip() for t in cl]
+only_val = sum(1 for m in masked if m in ("[EMAIL]", "[PHONE]"))
+from collections import Counter as _C
+tc = _C(masked)
+print(f"[9] 연락처가 든 줄 {len(cl)}개 중 값만 있는 줄 {only_val}개, 문장 틀 종류 {len(tc)}개, 값 밖의 글자 수 평균 {sum(len(m) - 7 for m in masked) / max(1, len(masked)):.1f}")
+print("[10] 가장 많은 문장 틀 5개 (값은 가림. 사람 이름이 보이면 붙이지 말 것):")
+for t, c in tc.most_common(5):
+    print(f"     {c:>4}회  {t}")
