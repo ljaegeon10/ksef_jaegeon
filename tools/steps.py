@@ -1169,12 +1169,22 @@ def main():
         run(["run_all.py", "--profile", "kakao", "--abc-dir", out, "--models", "qwen2.5-3b", "--seeds", "1", "--missed-gold", gold,
              "--ner-metrics", "./ner_v16_distill/ner_metrics.json", "--micro-batch", "1"], "llm3b_run")
     elif job == "paperfix":  # 논문 보강용 숫자를 한 번에 (재기만 하고 고르지 않음, 숫자만 출력). 자세한 항목은 tools/paper_fix.py
-        if step not in ("numbers", "names", "int8"):
-            raise SystemExit("사용법: steps.py paperfix numbers | names [카카오톡 내보내기 파일·폴더] | int8")
+        if step not in ("numbers", "names", "int8", "curve", "factor", "facts", "basectl"):
+            raise SystemExit("사용법: steps.py paperfix numbers | names [카카오톡 내보내기 파일·폴더] | int8 | curve | factor | facts | basectl [train]")
         log = "eval_paperfix_" + step
         open(os.path.join(ROOT, log + ".log"), "w", encoding="utf-8").close()
+        if step == "basectl":  # 추출 공격의 대조군: 미세 조정하지 않은 기반 모델에 같은 표적·같은 문맥 (+ train: 원본으로 한 번 학습해 같은 표)
+            out, gold = D + r"\ksef_m8", D + r"\gold_missed\gold_train.json"
+            need(os.path.join(out, "stats.json"))
+            cmd = ["tools/base_control.py", "--abc-dir", out, "--micro-batch", "2"]
+            if os.path.exists(gold):
+                cmd += ["--missed-gold", gold]
+            if len(sys.argv) > 3 and sys.argv[3] == "train":
+                cmd += ["--train", "qwen2.5-0.5b"]
+            run(cmd, log)
+            return
         cmd = ["tools/paper_fix.py", step]
-        if step != "numbers":
+        if step not in ("numbers", "facts"):
             need("ner_v16_distill/config.json")
         if step == "names" and len(sys.argv) > 3:  # 보낸 사람 이름 기준선 (이름은 어디에도 남기지 않고 수만 센다)
             if not os.path.exists(sys.argv[3]):

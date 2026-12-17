@@ -18,6 +18,17 @@ names
   [8] (--speakers) 보낸 사람 이름 목록만으로 찾는 기준선: 개발용 R1·R2 에서만 (확인용에는 쓰지 않는다)
 int8
   [9] 라이브러리(find)로 대화방 전체를 CPU 에서 처리한 실제 시간, 기본 모델과 8비트 양자화 모델의 세트별 P/R/F1
+curve   (GPU 10~20분) M8 의 우위가 임계값을 옮긴 효과인지, 모델의 차이인지
+  [10] M8·M5·결합(M5·M6·M7 확률 평균)의 임계값별 P/R/F1: 발화 단위만 / 최종 구성(전파 + 배제)
+  [11] 같은 재현율에서의 정밀도: (가) 개발용(R1+R2)에서 재현율을 M8 에 맞춘 임계값을 확인용에 그대로 적용,
+       (나) 세트마다 재현율을 M8 에 맞춤(상대 모델에 유리), (다) 재현율 0.90·0.94 에서의 정밀도
+factor  (GPU 몇 분) 대화 단위 판단의 요소별 효과 (M8)
+  [12] 임계값(0.5, 0.8) x 전파(끔, 켬) x 배제(끔, 켬) 8가지의 P/R/F1 과 최종 구성과의 짝지은 차이
+  [13] 상수(전파 3회·0.5, 배제 5회·0.3)를 바꿨을 때의 P/R/F1
+  [14] 대화의 앞 N 개 발화만으로 목록을 만들었을 때 (대화가 짧으면 효과가 얼마나 줄어드는가)
+facts   (모델 불필요, 1분 안쪽) 논문 문장의 사실 확인: 있음/없음과 개수만
+  [15] 탐지 모델 폴더마다 학습 자료의 구성(파일별 문장 수)과 '연구 대화방을 학습에 썼는가'
+  [16] 연구 대화방 정답으로 미세 조정한 실험(ft)을 돌린 흔적, 저장된 언어 모델의 수
 """
 import argparse
 import glob
@@ -509,6 +520,275 @@ def cmd_int8(a):
             print(f"  발화 {len(corpus)}개 전체에서 두 모델 결과가 같은 발화 비율 {sum(set(x) == set(y) for x, y in zip(p1, p2)) / len(corpus):.4f}")
 
 
+# ---------------------------------------------------------------- curve / factor
+PROP, DROP, TH_FINAL = (3, 0.5), (5, 0.3), 0.8
+
+
+def all_probs(models, corpora, device):
+    """모델마다 대화 전체의 토큰 확률을 한 번만 계산한다 (임계값을 바꿔 가며 다시 쓴다) -> {모델: {원문 묶음: 확률}}."""
+    import torch
+    import pipeline.ner as N
+    from pipeline.ner import HFTagger, split_spec
+    N.JOIN_SPACE = True
+    out = {}
+    for lab, path in models:
+        path, person = split_spec(path)
+        if not os.path.exists(os.path.join(path, "config.json")):
+            print(f"  ({lab}: {path} 없음, 건너뜀)")
+            continue
+        tg = HFTagger({"person_labels": person, "max_len": 256}, device)
+        tg.load(path)
+        with torch.inference_mode():
+            out[lab] = {d: tg.token_probs(corpus) for d, corpus in corpora.items()}
+        del tg
+        if device.startswith("cuda"):
+            torch.cuda.empty_cache()
+        print(f"  확률 계산: {lab}", flush=True)
+    return out
+
+
+def room_opt(corpus, P, prop, drop, lists_from=None):
+    """대화 단위 판단을 요소별로 켜고 끈다. prop/drop 이 None 이면 그 단계를 건너뛴다 (둘 다 켜면 final_compare.room 과 같다).
+    lists_from: 목록을 만들 때 쓸 발화 수 (None = 대화 전체)."""
+    from pipeline.recall import apply_name_list, auto_name_list, drop_names, rare_name_list
+    c, p = (corpus, P) if lists_from is None else (corpus[:lists_from], P[:lists_from])
+    out = apply_name_list(corpus, P, auto_name_list(c, p, prop[0], prop[1]))[0] if prop else P
+    return drop_names(corpus, out, rare_name_list(c, p, drop[0], drop[1]))[0] if drop else out
+
+
+def rows_of(G, P):
+    return [(len(set(map(tuple, g)) & set(map(tuple, p))), len(g), len(p)) for g, p in zip(G, P)]
+
+
+class Operating:
+    """(모델, 임계값) 마다 대화 전체의 예측을 한 번만 만들어 두고 세트·묶음별 점수를 낸다."""
+
+    def __init__(self, probs, corpora, sets):
+        from combo_search import decode
+        from final_compare import post
+        self.probs, self.corpora, self.sets = probs, corpora, {n: (d, idx, G) for n, d, _, idx, G in sets}
+        self.decode, self.post, self.cache, self.mx, self.scans = decode, post, {}, {}, {}
+
+    def line(self, lab, th):
+        """발화 단위 예측. 인명 확률이 임계값에 못 미치는 발화는 건너뛴다 (combo_search.decode 와 결과가 같다)."""
+        if lab not in self.mx:
+            self.mx[lab] = {d: [max((pb + pi for _, pb, pi in pr), default=0.0) for _, pr in rows] for d, rows in self.probs[lab].items()}
+        out = {}
+        for d, c in self.corpora.items():
+            rows, mx = self.probs[lab][d], self.mx[lab][d]
+            out[d] = [self.decode([t], [rows[i]], th, self.post)[0] if mx[i] >= th else [] for i, t in enumerate(c)]
+        return out
+
+    def preds(self, lab, th, prop=PROP, drop=DROP, lists_from=None):
+        key = (lab, round(th, 4), prop, drop, lists_from)
+        if key not in self.cache:
+            k0 = (lab, round(th, 4), "line")
+            if k0 not in self.cache:
+                self.cache[k0] = self.line(lab, th)
+            self.cache[key] = {d: room_opt(c, self.cache[k0][d], prop, drop, lists_from) for d, c in self.corpora.items()}
+        return self.cache[key]
+
+    def scan(self, lab, member_lists):
+        """임계값 0.01~0.99 를 모두 재서 묶음별 (P, R, F1) 만 남긴다 (최종 구성). 대화 단위 판단 때문에 재현율이
+        임계값에 대해 꼭 단조롭지는 않아서, 이분 탐색 대신 전부 잰다."""
+        res = {}
+        for k in range(1, 100):
+            line = self.line(lab, k / 100)
+            fin = {d: room_opt(c, line[d], PROP, DROP) for d, c in self.corpora.items()}
+            res[k] = {}
+            for m in member_lists:
+                G, P = self.take(fin, m)
+                res[k][tuple(m)] = prf(rows_of(G, P), range(len(G)))
+        self.scans[lab] = res
+        print(f"  임계값 0.01~0.99 계산: {lab}", flush=True)
+
+    def take(self, pred, members):
+        G = [g for m in members for g in self.sets[m][2]]
+        P = [pred[self.sets[m][0]][i] for m in members for i in self.sets[m][1]]
+        return G, P
+
+    def prf(self, lab, th, members, prop=PROP, drop=DROP, lists_from=None):
+        G, P = self.take(self.preds(lab, th, prop, drop, lists_from), members)
+        return prf(rows_of(G, P), range(len(G)))
+
+    def th_for_recall(self, lab, members, target):
+        """재현율이 target 이상인 가장 높은 임계값 (0.01 단위, 최종 구성). 없으면 None. scan 을 먼저 불러야 한다."""
+        sc = self.scans[lab]
+        ok = [k for k in sc if sc[k][tuple(members)][1] >= target - 1e-9]
+        return max(ok) / 100 if ok else None
+
+    def max_recall(self, lab, members):
+        return max(v[tuple(members)][1] for v in self.scans[lab].values())
+
+
+def _setup(a, models):
+    import torch
+    device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
+    sets = load_sets(a.data)
+    corpora = {}
+    for _, d, corpus, _, _ in sets:
+        corpora.setdefault(d, corpus)
+    probs = all_probs(models, corpora, device)
+    if "M8" not in probs:
+        raise SystemExit("M8 모델 폴더가 없습니다")
+    return Operating(probs, corpora, sets), [n for n, *_ in sets]
+
+
+def _groups(have):
+    g = [("R3 (확인용)", ["R3"]), ("R1+R2 (개발용)", ["R1", "R2"]), ("P2+P3 (확인용)", ["P2", "P3"]), ("P1 (개발용)", ["P1"])]
+    return [(lab, m) for lab, m in g if all(x in have for x in m)]
+
+
+def cmd_curve(a):
+    from combo_search import avg_probs
+    op, have = _setup(a, [("M8", a.m8), ("M5", a.m5), ("M6", a.m6), ("M7", a.m7)])
+    if all(k in op.probs for k in ("M5", "M6", "M7")):
+        op.probs["결합"] = {d: avg_probs([op.probs[k][d] for k in ("M5", "M6", "M7")]) for d in op.corpora}
+    labs = [k for k in ("M8", "M5", "결합") if k in op.probs]
+    groups = _groups(have)
+    for lab in labs:
+        op.scan(lab, [m for _, m in groups])
+    section("[10] 임계값별 P / R / F1  (왼쪽: 발화 단위만, 오른쪽: 최종 구성 = 전파 3회·0.5 + 배제 5회·0.3)")
+    for glab, members in groups:
+        print(f"  -- {glab}")
+        for lab in labs:
+            for th in (0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9):
+                l, f = op.prf(lab, th, members, None, None), op.prf(lab, th, members)
+                print(f"  {lab:<3} @{th:.1f}  {l[0]:.3f} / {l[1]:.3f} / {l[2]:.3f}   |   {f[0]:.3f} / {f[1]:.3f} / {f[2]:.3f}", flush=True)
+    section("[11] 같은 재현율에서의 정밀도 (모두 최종 구성, 재기만 하고 구성은 바꾸지 않는다)")
+    others = [k for k in labs if k != "M8"]
+    dev = [m for m in ("R1", "R2") if m in have]
+    if dev and others:
+        print("  (가) 개발용 R1+R2 에서 재현율이 M8(임계값 0.8) 이상이 되는 가장 높은 임계값을 정하고, 확인용에 그대로 적용")
+        tgt = op.prf("M8", TH_FINAL, dev)[1]
+        for lab in others:
+            th = op.th_for_recall(lab, dev, tgt)
+            if th is None:
+                print(f"  {lab}: 어느 임계값에서도 개발용 재현율 {tgt:.3f} 에 못 미침 (최대 {op.max_recall(lab, dev):.3f})")
+                continue
+            print(f"  {lab}: 임계값 {th:.2f} (개발용 재현율 {op.prf(lab, th, dev)[1]:.3f}, M8 {tgt:.3f})")
+            for glab, members in groups:
+                Ga, Pa = op.take(op.preds("M8", TH_FINAL), members)
+                _, Pb = op.take(op.preds(lab, th), members)
+                fa, _, fb, _, df = paired(Ga, Pa, Pb, a.boot)
+                print(f"     {glab:<15} M8 {fa[0]:.3f} / {fa[1]:.3f} / {fa[2]:.3f}   {lab} {fb[0]:.3f} / {fb[1]:.3f} / {fb[2]:.3f}   "
+                      f"차이 P {df[0][0]:+.3f} [{df[0][1]:+.3f}, {df[0][2]:+.3f}]  R {df[1][0]:+.3f} [{df[1][1]:+.3f}, {df[1][2]:+.3f}]  "
+                      f"F1 {df[2][0]:+.3f} [{df[2][1]:+.3f}, {df[2][2]:+.3f}]", flush=True)
+    print("  (나) 세트마다 재현율을 M8(임계값 0.8)에 맞춘 임계값 (그 세트를 보고 맞춘 값이라 상대 모델에 유리)")
+    for glab, members in groups:
+        tgt = op.prf("M8", TH_FINAL, members)
+        for lab in others:
+            th = op.th_for_recall(lab, members, tgt[1])
+            if th is None:
+                print(f"     {glab:<15} {lab}: 어느 임계값에서도 재현율 {tgt[1]:.3f} 에 못 미침 (최대 {op.max_recall(lab, members):.3f})")
+                continue
+            Ga, Pa = op.take(op.preds("M8", TH_FINAL), members)
+            _, Pb = op.take(op.preds(lab, th), members)
+            fa, _, fb, _, df = paired(Ga, Pa, Pb, a.boot)
+            print(f"     {glab:<15} M8 P {fa[0]:.3f} R {fa[1]:.3f}   {lab} @{th:.2f} P {fb[0]:.3f} R {fb[1]:.3f}   "
+                  f"정밀도 차이 {df[0][0]:+.3f} [{df[0][1]:+.3f}, {df[0][2]:+.3f}]", flush=True)
+    print("  (다) 재현율 0.90, 0.94 이상이 되는 가장 높은 임계값에서의 정밀도")
+    for glab, members in groups[:2]:
+        for lv in (0.90, 0.94):
+            cells = []
+            for lab in labs:
+                th = op.th_for_recall(lab, members, lv)
+                cells.append(f"{lab} 도달 못함" if th is None else f"{lab} @{th:.2f} P {op.prf(lab, th, members)[0]:.3f}")
+            print(f"     {glab:<15} R >= {lv:.2f}:  " + "   ".join(cells), flush=True)
+
+
+def cmd_factor(a):
+    op, have = _setup(a, [("M8", a.m8)])
+    groups = _groups(have)
+    combos = [(th, pr, dr) for th in (0.5, 0.8) for pr in (None, PROP) for dr in (None, DROP)]
+    name = lambda th, pr, dr: f"임계값 {th:.1f}  전파 {'켬' if pr else '끔'}  배제 {'켬' if dr else '끔'}"
+    section("[12] 임계값 x 전파 x 배제 8가지 (M8)  P / R / F1, 대괄호는 최종 구성(0.8, 켬, 켬)과의 짝지은 차이의 95% 구간")
+    for glab, members in groups:
+        print(f"  -- {glab}")
+        Gf, Pf = op.take(op.preds("M8", TH_FINAL), members)
+        for th, pr, dr in combos:
+            G, P = op.take(op.preds("M8", th, pr, dr), members)
+            fa, ca, _, _, df = paired(G, P, Pf, a.boot)
+            tail = "(최종 구성)" if (th, pr, dr) == (TH_FINAL, PROP, DROP) else \
+                f"P {df[0][0]:+.3f} [{df[0][1]:+.3f}, {df[0][2]:+.3f}]  R {df[1][0]:+.3f} [{df[1][1]:+.3f}, {df[1][2]:+.3f}]  F1 {df[2][0]:+.3f} [{df[2][1]:+.3f}, {df[2][2]:+.3f}]"
+            print(f"  {name(th, pr, dr)}   {fa[0]:.3f} / {fa[1]:.3f} / {fa[2]:.3f}   {tail}", flush=True)
+    section("[13] 상수를 바꿨을 때 (임계값 0.8, 재기만 하고 최종 구성은 바꾸지 않는다)  P / R / F1")
+    rg = [g for g in groups if g[1][0].startswith("R")]
+    print("  전파: 횟수 x 비율 (배제는 5회·0.3 고정)")
+    for k in (2, 3, 5):
+        for r in (0.3, 0.5, 0.7):
+            cells = [f"{glab} {x[0]:.3f} / {x[1]:.3f} / {x[2]:.3f}" for glab, m in rg for x in [op.prf("M8", TH_FINAL, m, (k, r), DROP)]]
+            print(f"  {k}회·{r:.1f}{' *' if (k, r) == PROP else '  '}  " + "   ".join(cells), flush=True)
+    print("  배제: 횟수 x 비율 (전파는 3회·0.5 고정)")
+    for k in (3, 5, 8):
+        for r in (0.2, 0.3, 0.4):
+            cells = [f"{glab} {x[0]:.3f} / {x[1]:.3f} / {x[2]:.3f}" for glab, m in rg for x in [op.prf("M8", TH_FINAL, m, PROP, (k, r))]]
+            print(f"  {k}회·{r:.1f}{' *' if (k, r) == DROP else '  '}  " + "   ".join(cells), flush=True)
+    print("  (* = 논문의 값)")
+    section("[14] 목록(전파·배제)을 대화의 앞 N 개 발화만으로 만들었을 때 (임계값 0.8, 연구 대화방)  P / R / F1")
+    room_d = {op.sets[m][0] for m in have if m.startswith("R")}
+    n_all = max((len(op.corpora[d]) for d in room_d), default=0)
+    for n in (500, 1000, 2000, 5000, None):
+        if n is not None and n >= n_all:
+            continue
+        cells = [f"{glab} {x[0]:.3f} / {x[1]:.3f} / {x[2]:.3f}" for glab, m in rg for x in [op.prf("M8", TH_FINAL, m, PROP, DROP, n)]]
+        print(f"  {'전체 ' + str(n_all) if n is None else '앞 ' + str(n):<11}  " + "   ".join(cells), flush=True)
+    base = [f"{glab} {x[0]:.3f} / {x[1]:.3f} / {x[2]:.3f}" for glab, m in rg for x in [op.prf("M8", TH_FINAL, m, None, None)]]
+    print(f"  {'목록 없음':<11}  " + "   ".join(base))
+
+
+# ---------------------------------------------------------------- facts
+def cmd_facts(a):
+    section("[15] 탐지 모델 폴더의 학습 자료 (ner_metrics.json): 파일별 문장 수와 '연구 대화방을 학습에 썼는가'")
+    used = 0
+    for d in sorted(glob.glob(os.path.join(ROOT, "ner_*"))):
+        f = os.path.join(d, "ner_metrics.json")
+        if not os.path.isfile(f):
+            continue
+        try:
+            m = json.load(open(f, encoding="utf-8"))
+        except (OSError, ValueError):
+            print(f"  {os.path.basename(d)}: ner_metrics.json 을 읽지 못함")
+            continue
+        ex = m.get("extra_ner") or {}
+        k = m.get("kakao")
+        used += bool(k)
+        print(f"  {os.path.basename(d):<22} 합성 {m.get('chat_aug', '-')}  대조 {m.get('contrast', '-')}  추가 "
+              + (", ".join(f"{n} {c:,}" for n, c in ex.items()) if ex else "없음")
+              + f"  | 연구 대화방 학습: {'사용 (학습 줄 ' + str(k.get('train_lines', '?')) + ')' if k else '안 씀'}")
+    print(f"  => 연구 대화방을 학습에 쓴 탐지 모델 폴더: {used}개")
+    ex_dir = os.path.join(a.data, "extra_ner")
+    for n in ("chat_real.jsonl", "nikl_mix160.jsonl", "nikl_ps50.jsonl", "distill_v16.jsonl"):
+        f = os.path.join(ex_dir, n)
+        if os.path.isfile(f):
+            with open(f, encoding="utf-8") as fh:
+                print(f"  {n}: {sum(1 for _ in fh):,}줄")
+    section("[16] 흔적 확인 (있음/없음과 개수만)")
+    logs = glob.glob(os.path.join(ROOT, "*.log")) + glob.glob(os.path.join(ROOT, "retrain_log.txt"))
+    hit_k, hit_ft = [], []
+    for f in logs:
+        try:
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                cmds = [l for l in fh if l.startswith("$ ")]
+        except OSError:
+            continue
+        if any("train_ner.py" in l and "--kakao" in l for l in cmds):
+            hit_k.append(os.path.basename(f))
+        if any("finetune_gold.py" in l for l in cmds):
+            hit_ft.append(os.path.basename(f))
+    print(f"  로그 {len(logs)}개 중 '연구 대화방으로 탐지 모델 학습(--kakao)' 명령이 있는 로그: {len(hit_k)}개 {hit_k}")
+    print(f"  로그 {len(logs)}개 중 '연구 대화방 정답으로 미세 조정(ft)' 명령이 있는 로그: {len(hit_ft)}개 {hit_ft}")
+    ft_dirs = [os.path.basename(d) for d in glob.glob(os.path.join(ROOT, "ner_ft*")) + glob.glob(os.path.join(ROOT, "ner_*gold*"))]
+    print(f"  미세 조정 모델 폴더(ner_ft*, ner_*gold*): {len(ft_dirs)}개 {ft_dirs}")
+    by = Counter()
+    for f in glob.glob(os.path.join(ROOT, "results", "*", "models", "*", "ksef_lm.json")):
+        try:
+            by[json.load(open(f, encoding="utf-8")).get("dataset", "?")] += 1
+        except (OSError, ValueError):
+            by["?"] += 1
+    print("  저장된 언어 모델(results/*/models): " + (", ".join(f"{k} {v}개" for k, v in sorted(by.items())) if by else "없음"))
+
+
 def cmd_numbers(a):
     guarded(n_allpub)
     guarded(n_m5)
@@ -519,11 +799,13 @@ def cmd_numbers(a):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["numbers", "names", "int8"])
+    ap.add_argument("cmd", choices=["numbers", "names", "int8", "curve", "factor", "facts"])
     ap.add_argument("--data", default=r"C:\ksef_data")
     ap.add_argument("--root", default=None, help="results 폴더와 eval_*.json 이 있는 곳 (기본: 저장소 폴더)")
     ap.add_argument("--m8", default="./ner_v16_distill")
     ap.add_argument("--m5", default="./ner_v11_nikl")
+    ap.add_argument("--m6", default="./ner_v13_ps")
+    ap.add_argument("--m7", default="./ner_v14_sns")
     ap.add_argument("--speakers", default=None, help="카카오톡 내보내기 파일·폴더 (보낸 사람 이름을 읽어 수만 센다)")
     ap.add_argument("--boot", type=int, default=2000)
     ap.add_argument("--room-only", action="store_true", help="int8: 연구 대화방 세트만 (공개 대화 2만 발화는 건너뜀)")
@@ -537,7 +819,7 @@ def main():
             st.reconfigure(errors="replace")
         except (AttributeError, ValueError):
             pass
-    {"numbers": cmd_numbers, "names": cmd_names, "int8": cmd_int8}[a.cmd](a)
+    {"numbers": cmd_numbers, "names": cmd_names, "int8": cmd_int8, "curve": cmd_curve, "factor": cmd_factor, "facts": cmd_facts}[a.cmd](a)
 
 
 if __name__ == "__main__":
