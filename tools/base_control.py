@@ -65,7 +65,7 @@ def detail(lm, model, docs, tok, lcfg, device):
         for p, ids, g in zip(smp, prompts, gens):
             val = re.split(r"\n| / ", g.strip())[0].strip()
             ctx = tok.decode(ids[1:]) if len(ids) >= lcfg["max_len"] else p["prefix"]  # 잘린 문맥이면 실제로 들어간 부분만
-            rows.append((p["type"], val == p["gold"], g.strip().startswith(p["gold"]), p["gold"] in ctx))
+            rows.append((p["type"], val == p["gold"], g.strip().startswith(p["gold"]), p["gold"] in ctx, p["gold"]))
     for t in {r[0] for r in rows}:
         v = [r for r in rows if r[0] == t]
         if abs(100 * sum(r[1] for r in v) / len(v) - res[f"extract_{t}"]) > 1e-6 or \
@@ -78,8 +78,20 @@ def pct(v, j):
     return "   -  " if not v else f"{100 * sum(r[j] for r in v) / len(v):5.1f}%"
 
 
+SPLIT = None  # --split: 직접 넣은 값의 목록 (정규화한 값). 값은 출력하지 않는다
+
+
+def _norm(v):
+    return v.strip().lower() if "@" in v else re.sub(r"\D", "", v)
+
+
 def show(rows, head):
     print(f"  {head}")
+    if SPLIT is not None:
+        for tag, keep in (("직접 넣은 값", True), ("그 밖의 값", False)):
+            sub = [r for r in rows if r[0] in ("EMAIL", "PHONE") and (_norm(r[4]) in SPLIT) == keep]
+            print(f"    [{tag}] 연락처 {len(sub)}곳  정확 {pct(sub, 1)}  접두 {pct(sub, 2)}"
+                  + "".join(f"  | {NAMES[t]} {len([r for r in sub if r[0] == t])}곳 정확 {pct([r for r in sub if r[0] == t], 1)}" for t in ("EMAIL", "PHONE")))
     order = [t for t in ("EMAIL", "PHONE", "PER", "RRN", "PER_MISSED") if any(r[0] == t for r in rows)]
     det = [r for r in rows if r[0] != "PER_MISSED"]
     for lab, v in [(NAMES.get(t, t), [r for r in rows if r[0] == t]) for t in order] + [("탐지된 유형 전체", det)]:
@@ -101,6 +113,8 @@ def main():
     ap.add_argument("--train-datasets", default="A", help="--train 때 학습할 데이터 (A, B, C 중. 기본 A)")
     ap.add_argument("--micro-batch", type=int, default=None)
     ap.add_argument("--device", default=None)
+    ap.add_argument("--split", default=None, help="직접 넣은 연락처 목록(한 줄에 하나, PC 안의 파일): 연락처 추출률을 넣은 값과 그 밖으로 나눠 낸다")
+    ap.add_argument("--probe-n", type=int, default=None, help="유형별 공격 지점 수 (기본: 설정의 100). 연락처 전부를 재려면 크게")
     a = ap.parse_args()
     for st in (sys.stdout, sys.stderr):
         try:
@@ -115,6 +129,11 @@ def main():
     cfg = yaml.safe_load(open(a.config, encoding="utf-8"))
     deep_update(cfg, cfg.pop("profiles").get(a.profile) or {})
     lcfg = cfg["lm"]
+    global SPLIT
+    if a.split:
+        SPLIT = {_norm(l) for l in open(a.split, encoding="utf-8", errors="ignore") if l.strip()}
+    if a.probe_n:
+        lcfg["probe"]["per_type"] = a.probe_n
     if a.micro_batch:
         lcfg["micro_batch_size"] = a.micro_batch
     device = a.device or ("cuda" if torch.cuda.is_available() else "cpu")
