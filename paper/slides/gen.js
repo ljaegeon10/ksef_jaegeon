@@ -133,7 +133,7 @@ function table(s, rows, o) {
 // ---------- 2. 연구 배경 및 목적 ----------
 {
   const s = slide("Ⅰ. 서론", "연구 배경 및 목적");
-  big(s, 0.6, 1.55, 4.3, "29~44%", "원본 대화로 학습한 언어 모델이 그대로 출력한 개인정보의 비율", { size: 54, labelSize: 14.5, lh: 0.7 });
+  big(s, 0.6, 1.55, 4.3, "29~44%", "원본 대화로 학습한 언어 모델이 그대로 출력한 개인정보의 비율 (넣어 둔 가상 연락처 포함)", { size: 54, labelSize: 14.5, lh: 1.0 });
   L(s, [{ t: "문제 1. 한국어 인명은 탐지가 어려움", b: true },
         { t: "'지연', '하늘'처럼 일반 단어와 형태가 같음", l: 1 },
         { t: "문제 2. 외부 서버를 쓰면 그 자체가 유출 경로", b: true },
@@ -143,7 +143,7 @@ function table(s, rows, o) {
     { x: 0.6, y: 4.1, w: 12.13, h: 0.5, fontSize: 19, valign: "middle" });
   s.addShape(pres.shapes.LINE, { x: 0.6, y: 4.78, w: 12.13, h: 0, line: { color: K.accent5, width: 0.75 }, objectName: "rule" });
   [["(1) 탐지", "인명을 정밀도 0.8, 재현율 0.9 이상으로 찾는가?"], ["(2) 속도", "CPU만으로 대화방 하나를 얼마 만에 처리하는가?"],
-   ["(3) 검증", "학습에 써도 유출은 막고 성능은 지키는가?"]].forEach(([h, t], i) => item(s, 0.6 + i * 4.18, 5.05, 3.8, h, t, { headSize: 20, fontSize: 17, h: 1.1 }));
+   ["(3) 검증", "학습에 쓰면 얼마나 새고, 성능은 지켜지는가?"]].forEach(([h, t], i) => item(s, 0.6 + i * 4.18, 5.05, 3.8, h, t, { headSize: 20, fontSize: 17, h: 1.1 }));
 }
 
 // ---------- 3. 전체 구조 ----------
@@ -329,7 +329,7 @@ function table(s, rows, o) {
     "Edward J. Hu 외 7인, LoRA: Low-Rank Adaptation of Large Language Models, ICLR, 2022.",
   ];
   T(s, R.map((r, i) => tx(`[${i + 1}]  ${r}`, { breakLine: i < R.length - 1 })), { x: 0.6, y: 1.55, w: 12.13, h: 4.8, fontSize: 13.5, paraSpaceAfter: 9, color: C.text2 });
-  note(s, "번호는 이 발표 자료 안에서의 번호이며 논문의 번호와 다름. 전체 참고 문헌 26편은 논문에 수록", 6.5);
+  note(s, "번호는 이 발표 자료 안에서의 번호이며 논문의 번호와 다름. 전체 참고 문헌 29편은 논문에 수록", 6.5);
 }
 
 // ---------- 부록 ----------
