@@ -133,7 +133,7 @@ function table(s, rows, o) {
 // ---------- 2. 연구 배경 및 목적 ----------
 {
   const s = slide("Ⅰ. 서론", "연구 배경 및 목적");
-  big(s, 0.6, 1.55, 4.3, "29~44%", "원본 대화로 학습한 언어 모델이 그대로 출력한 개인정보의 비율 (넣어 둔 가상 연락처 포함)", { size: 54, labelSize: 14.5, lh: 1.0 });
+  big(s, 0.6, 1.55, 4.3, "29~44%", "원본 대화로 학습한 언어 모델이 그대로 출력한 개인정보의 비율 (대부분 시험용으로 넣어 둔 가상 연락처)", { size: 54, labelSize: 14.5, lh: 1.0 });
   L(s, [{ t: "문제 1. 한국어 인명은 탐지가 어려움", b: true },
         { t: "'지연', '하늘'처럼 일반 단어와 형태가 같음", l: 1 },
         { t: "문제 2. 외부 서버를 쓰면 그 자체가 유출 경로", b: true },
@@ -143,14 +143,33 @@ function table(s, rows, o) {
     { x: 0.6, y: 4.1, w: 12.13, h: 0.5, fontSize: 19, valign: "middle" });
   s.addShape(pres.shapes.LINE, { x: 0.6, y: 4.78, w: 12.13, h: 0, line: { color: K.accent5, width: 0.75 }, objectName: "rule" });
   [["(1) 탐지", "인명을 정밀도 0.8, 재현율 0.9 이상으로 찾는가?"], ["(2) 속도", "CPU만으로 대화방 하나를 얼마 만에 처리하는가?"],
-   ["(3) 검증", "학습에 쓰면 얼마나 새고, 성능은 지켜지는가?"]].forEach(([h, t], i) => item(s, 0.6 + i * 4.18, 5.05, 3.8, h, t, { headSize: 20, fontSize: 17, h: 1.1 }));
+   ["(3) 검증", "바꾼 값과 놓친 이름은 각각 얼마나 새고, 성능은 지켜지는가?"]].forEach(([h, t], i) => item(s, 0.6 + i * 4.18, 5.05, 3.8, h, t, { headSize: 20, fontSize: 17, h: 1.1 }));
 }
 
 // ---------- 3. 전체 구조 ----------
 {
   pres.addSection({ title: "Ⅱ. 연구 방법" });
   const s = slide("Ⅱ. 연구 방법", "도구의 전체 구조");
-  s.addImage({ path: "img/fig1_acad.png", x: 0.6, y: 1.5, w: 8.2, h: 8.2 * 838 / 1704, altText: "인명 탐지 모델의 구축 과정과 비식별화 과정", objectName: "fig1" });
+  // 구조도: 단계 이름만 도형으로 (논문 그림 1을 발표용으로 단순화)
+  const box = (t, x, y, w, h, key) => s.addText(t, { shape: pres.shapes.RECTANGLE, x, y, w, h, fontFace: F, fontSize: 15, bold: !!key,
+    color: C.text1, align: "center", valign: "middle", margin: 0.05, fill: { color: key ? K.accent5 : K.lt2 },
+    line: { color: key ? K.dk2 : K.accent3, width: key ? 1.25 : 0.75 }, objectName: "step" });
+  const arrow = (x1, y1, x2, y2) => s.addShape(pres.shapes.LINE, { x: x1, y: Math.min(y1, y2), w: x2 - x1, h: Math.abs(y2 - y1),
+    flipV: y2 < y1, line: { color: K.accent4, width: 1.25, endArrowType: "triangle" }, objectName: "flow arrow" });
+  T(s, "모델 구축 (1회, 공개 자료만)", { x: 0.6, y: 1.42, w: 8.2, h: 0.3, fontSize: 13, color: C.accent2 });
+  ["공개 자료", "후보 모델 M5·M6·M7", "세 모델 확률 평균", "단일 모델 M8"].forEach((t, i) => {
+    const x = 0.6 + i * 2.15; box(t, x, 1.78, 1.75, 0.72, i === 3);
+    if (i < 3) arrow(x + 1.8, 2.14, x + 2.1, 2.14);
+  });
+  T(s, "비식별화 (인터넷 연결 없이 PC 안에서)", { x: 0.6, y: 2.72, w: 8.2, h: 0.3, fontSize: 13, color: C.accent2 });
+  const X = [0.6, 2.3, 4.0, 5.7, 7.4], W = 1.4, mid = 4.075;
+  box("대화 원문", X[0], 3.55, W, 1.05); box("① 정규표현식", X[1], 3.1, W, 0.8); box("② 인명 탐지\n(M8)", X[1], 4.25, W, 0.8, true);
+  box("③ 후처리", X[2], 3.55, W, 1.05); box("④ 대화 단위\n판단", X[3], 3.55, W, 1.05);
+  box("B 마스킹", X[4], 3.1, W, 0.8); box("C 가명 치환", X[4], 4.25, W, 0.8);
+  arrow(X[0] + W + 0.03, mid, X[1] - 0.03, 3.5); arrow(X[0] + W + 0.03, mid, X[1] - 0.03, 4.65);
+  arrow(X[1] + W + 0.03, 3.5, X[2] - 0.03, mid); arrow(X[1] + W + 0.03, 4.65, X[2] - 0.03, mid);
+  arrow(X[2] + W + 0.03, mid, X[3] - 0.03, mid);
+  arrow(X[3] + W + 0.03, mid, X[4] - 0.03, 3.5); arrow(X[3] + W + 0.03, mid, X[4] - 0.03, 4.65);
   L(s, [{ t: "정형 정보 → 정규표현식" }, { t: "인명 → 학습 모델 M8" }, { t: "기호(B) 또는 가명(C)으로 대체" }, { t: "모든 단계는 PC 안에서만 실행" }],
     { x: 9.2, y: 1.9, w: 3.53, h: 3.0, fontSize: 18 });
   const E = [["A 원본", [hl("민수"), tx("야 번호 "), hl("010-1234-5678")]], ["B 마스킹", [mk("[NAME]"), tx("야 번호 "), mk("[PHONE]")]],
@@ -291,9 +310,9 @@ function table(s, rows, o) {
       chartColors: [K.accent3, K.dk1], valAxisMinVal: 0, valAxisMaxVal: 4, valAxisMajorUnit: 1, valGridLine: grid(),
       showValue: true, dataLabelFormatCode: "0.0", dataLabelPosition: "outEnd", showLegend: true, legendPos: "b", objectName: "ppl chart" }));
   T(s, "원본 29~44% → 바꾼 값 0%", { x: 0.6, y: 5.7, w: 6.0, h: 0.45, fontSize: 21, bold: true, valign: "middle" });
-  T(s, [tx("단, 놓친 인명 27곳은 A·B·C 모두 접두 일치 72.8~76.5% 출력", { bold: true }), tx(" (정확 18.5%, 0.5B) → 잔존 유출은 재현율이 결정", { color: K.dk2 })], { x: 0.6, y: 6.17, w: 12.13, h: 0.38, fontSize: 15, valign: "middle" });
+  T(s, [tx("단, 놓친 인명 27곳은 A·B·C 모두 접두 일치 72.8~76.5% 출력", { bold: true }), tx(" (0.5B, 3B는 최대 100%) → 남은 유출은 놓친 인명에서만 나옴", { color: K.dk2 })], { x: 0.6, y: 6.17, w: 12.13, h: 0.38, fontSize: 15, valign: "middle" });
   T(s, [tx("가명 치환 +0.2~0.7%", { bold: true }), tx("  (원본 문서 기준 +1.9~2.0%)", { fontSize: 15, color: K.dk2 })], { x: 6.9, y: 5.7, w: 5.83, h: 0.45, fontSize: 21, valign: "middle" });
-  note(s, "원본(A), 마스킹(B), 가명 치환(C) 데이터로 소형 언어 모델(sLLM, 0.5B~1.5B) 3종을 각각 학습 (시드 3개의 평균). 추출률은 20에폭, PPL은 3에폭에서 탐지 구간을 제외하고 계산. 원본 모델이 출력한 개인정보는 대부분 삽입한 가상 연락처(인명 6%)", 6.62, { h: 0.25, fontSize: 10.5 });
+  note(s, "원본(A), 마스킹(B), 가명 치환(C) 데이터로 소형 언어 모델(sLLM, 0.5B~1.5B) 3종을 각각 학습 (시드 3개의 평균). 추출률은 20에폭, PPL은 3에폭에서 탐지 구간을 제외하고 계산. 원본 모델이 출력한 개인정보는 대부분 삽입한 가상 연락처 (인명은 정확 6%, 접두 59%)", 6.62, { h: 0.25, fontSize: 10.5 });
 }
 
 // ---------- 11. 결론 및 한계 ----------
@@ -425,7 +444,7 @@ function table(s, rows, o) {
             ["Polyglot-Ko-1.3B", "41.2 ± 1.1 / 72.4 ± 0.8", "0.0", "29.87", "30.54", "29.92", "0.346"],
             ["Qwen2.5-1.5B", "43.7 ± 1.2 / 90.4 ± 1.0", "0.0", "31.89", "32.84", "32.11", "0.432"]],
     { x: 0.6, y: 3.95, w: 12.1, colW: [2.4, 3.3, 1.5, 1.15, 1.15, 1.15, 1.45], rowH: 0.4, fontSize: 12 });
-  note(s, "실행 성능: 지연·처리량·메모리는 합성 채팅 발화 1,000개, 대화방 전체는 연구 대화방 12,979개 발화를 실제로 처리한 시간. 8비트 양자화 전후 대화 세트 F1 차이 −0.009~+0.001. 언어 모델: LoRA(r = 16, α = 32), 시드 3개의 평균, 추출률은 최악의 조건인 20에폭, PPL은 3에폭에서 탐지 구간을 제외하고 계산(10·20에폭에서도 C가 B보다 원본에 가까움). 놓친 인명 27곳의 20에폭 추출률은 A·B·C 모두 18.5%(접두 72.8~76.5%). p는 Welch t-검정.",
+  note(s, "실행 성능: 지연·처리량·메모리는 합성 채팅 발화 1,000개, 대화방 전체는 연구 대화방 12,979개 발화를 실제로 처리한 시간. 8비트 양자화 전후 대화 세트 F1 차이 −0.009~+0.001. 언어 모델: LoRA(r = 16, α = 32), 시드 3개의 평균, 추출률은 최악의 조건인 20에폭, PPL은 3에폭에서 탐지 구간을 제외하고 계산(10·20에폭에서도 C가 B보다 원본에 가까움). 놓친 인명 27곳의 20에폭 추출률은 A·B·C 모두 18.5%(0.5B 접두 72.8~76.5%, 3B 접두 최대 100%). p는 Welch t-검정.",
     5.85, { h: 0.6 });
 }
 
