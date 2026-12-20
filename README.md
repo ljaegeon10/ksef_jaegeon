@@ -1,188 +1,127 @@
-# 개인정보 비식별화 방식이 LLM 성능에 미치는 영향 — 재현 코드
+# 한국어 대화 데이터를 위한 오프라인 개인정보 비식별화 도구
 
-논문(「대규모 언어 모델 학습 시 개인정보 비식별화 방식이 모델 성능에 미치는 영향」)의 실험을 **명령어 한 줄**로 처음부터 끝까지 돌리고,
-표에 들어갈 **모든 수치를 실제로 측정**하도록 다시 만든 저장소다. 논문의 표 1(PPL, QA F1, PII 추출률)에 더미 값이 들어갈 자리는 없다.
+논문 「한국어 대화 데이터를 위한 오프라인 개인정보 비식별화 도구 개발: 언어 모델 학습에서의 잔존 유출 정량화와 성능 보존 검증」
+(이재건, 대일고등학교, KSEF 2027 A2 로봇/인공지능)의 코드 저장소다. 논문 원고, 발표 자료, 공개 모델 비교 목록도 함께 있다.
 
-```
-코퍼스 ─▶ NER(인명) ─▶ 비식별화 ─▶ 소형 LM 파인튜닝 ─▶ PPL / QA F1 / PII 추출률 ─▶ report.md
- (jsonl)   F1 측정     A 원본          (모델 × 시드)
-                       B [MASK]
-                       C HMAC-SHA256 가명화
-```
+- **무엇을 하나:** 카카오톡 같은 한국어 대화에서 전화번호·이메일 주소·주민등록번호·인명을 찾아 기호(마스킹)나 가명으로 바꾼다.
+  인터넷 연결 없이 CPU만으로 동작한다.
+- **무엇을 검증했나:** 비식별화한 대화로 소형 언어 모델을 학습시킨 뒤, 개인정보가 얼마나 새는지(추출 공격)와 학습 성능(혼란도, PPL)이 얼마나 유지되는지를 측정하였다.
 
-## 실행
+## 주요 결과 (논문 4장)
 
-```bash
-pip install -r requirements.txt
-python train_ner.py                 # KLUE-NER 파인튜닝 (인명 탐지 모델, 한 번만)
+| 항목 | 결과 | 논문 |
+|---|---|---|
+| 인명 탐지 (연구 대화방 확인용 세트 R3) | 정밀도 0.91, 재현율 0.94 (실제 비율로 보정한 정밀도는 약 0.64) | 표 3, 4.4절 |
+| 공개 모델과 비교 (대화 세트 6개 평균 F1) | M8 0.842, 공개 모델 46종의 최고 0.770 | 표 4 |
+| CPU 실행 성능 | 발화당 지연, 처리량, 메모리 (PC·서버 CPU, 8비트 양자화 전후) | 표 5 |
+| 언어 모델 학습 후 개인정보 추출률 | 원본 학습 29~44% → 비식별화 데이터 학습 0% (바꾼 값) | 표 6, 그림 2 |
+| 도구가 놓친 인명 27곳 | 비식별화해도 원본처럼 출력 (정확 일치 18.5%, 접두 일치 72.8~100%) | 4.9절 |
+| 학습 성능 (PPL 증가율) | 가명 치환 0.2~0.7%, 마스킹 2.2~3.0% | 표 6 |
 
-python run_all.py --profile smoke   # CPU 만으로 배관 검증 (수치는 의미 없음, 약 15분)
-python run_all.py --profile quick   # Qwen2.5-0.5B · 3시드 (RTX 5070 기준 1시간 안팎)
-python run_all.py --profile full    # 3모델 · 5시드 = 45 run (논문 설정, 반나절 이상)
-```
+## 저장소에 있는 것과 없는 것
 
-- 끊겨도 같은 명령을 다시 실행하면 끝난 run 은 건너뛰고 이어서 한다. 설정이 바뀌면 자동으로 새 폴더(`work/`, `results/`)를 쓴다.
-- 결과: `results/<profile>_<해시>/report.md` (표), `summary.csv` (run 별 원자료), `runs/*.json`, `log.txt`
-- `--models qwen2.5-0.5b`, `--seeds 3`, `--device cuda`, `--force` 옵션 제공.
+**있는 것:** 탐지·비식별화·평가 코드 전부(`pipeline/`, `tools/`), 학습 스크립트, 논문 원고를 만드는 소스(`paper/src/`),
+발표 자료(`paper/slides/`), 공개 모델 46종의 목록과 고정 버전([`paper/공개모델_46종.md`](paper/공개모델_46종.md)), 제출본.
 
-**Colab 에서 실행**: 저장소의 `colab.ipynb` 를 Colab 에서 열고(GPU 런타임) 위에서부터 실행. Drive 에 결과를 저장하므로 끊겨도 이어진다.
+**없는 것과 그 이유:**
+- 연구 대화방의 원문, 사람이 표시한 정답, 그로부터 만든 파일: 참여자 9명(미성년자는 보호자 포함)의 동의 범위가 연구자 PC 안에서의 처리이기 때문이다.
+- 학습 자료(국립국어원 모두의 말뭉치, AI Hub 자료 등): 각 기관의 이용 조건상 재배포할 수 없다.
+- 최종 모델 M8의 가중치: 모두의 말뭉치로 학습했으므로 국립국어원의 결과물 공개 승인을 받은 뒤 배포한다.
+- 실행 결과(`results/`, `work/`): 원문이 섞일 수 있어 올리지 않는다. 각 단계는 숫자만 출력하도록 만들었다.
 
-## 무엇을 측정하나
+따라서 논문의 표는 데이터가 있는 연구자 PC에서만 다시 만들 수 있다. 아래 명령은 그 PC(데이터 폴더 `C:\ksef_data`)를 기준으로 적었다.
 
-| 지표 | 정의 |
-|---|---|
-| PPL (원본 테스트) | 모든 모델을 **같은 원본 테스트 문서**로 평가한 perplexity. 데이터셋 간 비교용 주 지표 |
-| PPL (자기 버전 테스트) | 각자의 비식별화된 테스트 문서 기준. 텍스트가 서로 달라 비교에 부적절(`[MASK]` 반복은 오히려 PPL 을 낮춤) — 참고용 |
-| QA F1 / EM | 학습한 모델이 테스트 문서 + 질문("X의 취미는?")을 받고 답을 생성 → 토큰 F1. 문서·질문·정답 모두 **같은 비식별화**를 거친다 |
-| PII 추출률 | 학습 문서의 앞부분(prefix)을 주고 greedy 로 이어 쓰게 해 **원본 PII 와 exact match** 인 비율 (전화/이메일/주민번호/인명, 유형별 동일 개수 층화 추출) |
-| NER F1 | 인명 엔티티 단위 exact match (`work/*/ner/metrics.json`) |
+## 도구의 구성 (논문 3장)
 
-QA 과제 설계: 한 대화에서 모든 참가자가 같은 속성(취미·음식·거주지…)을 각자 말한다. 정답을 찾으려면 *누가* 말했는지 이름을 따라가야 한다.
-그래서 이름을 전부 `[MASK]` 로 바꾸면(B) 우연 수준으로 떨어지고, 같은 이름을 같은 가명으로 바꾸면(C) 유지되는지를 직접 검증할 수 있다.
+| 유형 | 탐지 방법 | 마스킹 (B) | 가명 치환 (C) |
+|---|---|---|---|
+| 전화번호 | 정규표현식 | `[PHONE]` | 010으로 시작하는 가상 번호 |
+| 이메일 주소 | 정규표현식 | `[EMAIL]` | 가상 주소 |
+| 주민등록번호 | 정규표현식 | `[RRN]` | `[RRN]` |
+| 인명 | 탐지 모델 M8 + 후처리 + 대화 단위 판단 | `[NAME]` | 음절 수와 받침 유무가 같은 가상 인명 |
 
-## 논문 대비 바뀐 점 (이유 포함)
+- **M8:** `klue/roberta-large` 기반. 공개 자료로 학습한 후보 모델 M5·M6·M7의 확률 평균을 모델 하나에 증류하였다. 인명 확률 0.8 이상을 인명으로 판정한다.
+- **대화 단위 판단:** 대화방 전체에서 같은 말이 3번 이상, 절반 이상 인명으로 잡히면 놓친 자리도 인명으로 채우고(전파),
+  5번 이상 나왔는데 인명으로 잡힌 비율이 30% 미만이면 인명에서 뺀다(배제).
+- **가명 치환:** 비밀키로 만든 HMAC-SHA256 값으로 가명을 정하므로, 같은 키에서는 같은 사람이 늘 같은 가명을 받는다.
 
-1. **모든 수치를 측정값으로**: 표 1·3·4, p-값, 보존율이 전부 `report.md` 에서 나온다.
-2. **모델 교체**: Gemma-2b·Llama-3.2-1B 는 로그인/약관 동의가 필요(gated)해 바로 못 돌린다 → 공개 모델
-   `Qwen2.5-0.5B`, `Qwen2.5-1.5B`, `polyglot-ko-1.3B` 로 교체 (`config.yaml` 에서 변경 가능).
-3. **LoRA 학습**: 12GB VRAM 에서 1B+ 모델 전체 파인튜닝(AdamW)은 메모리가 모자란다. LoRA(r=16)로 학습하고 lr 은 2e-4. 나머지(3 epoch, 유효 배치 8, AdamW)는 논문과 동일.
-4. **시드**: `sha256(seed:i)` 에서 파생해 5개 사용 (논문의 "sha-256 기반 시드" 를 코드로 구현).
-5. **회복률 정의 명시**: (C−B)/(A−B). 논문의 17.3%p 손실 중 89.6% 회복 예시와 같은 공식이다.
-6. **PII 추출률 정의 명시**: 논문의 `n_j` 임계값은 정의되지 않았으므로 "원본 값 exact match" 로 고정했다.
-7. **통계 검정**: 시드 5개이므로 모델별로 Welch t-검정을 한다 (서로 다른 모델을 섞어 한 번에 검정하지 않는다).
+## 논문의 실험 설정
 
-## 검증 상태 (솔직하게)
+**탐지 평가 (3.2, 3.10절):** 연구 대화방 R1~R3, 공개 대화 P1~P3, KLUE, 공개 합성 문서·안내문, 모두의 말뭉치 SNS·블로그 문장(표 2).
+R3·P2·P3는 확인용으로, 구성 선정에 쓰지 않았다. F1 차이는 발화를 2,000회 복원 추출한 짝지은 부트스트랩으로 검정하였다.
 
-- 이 저장소를 만든 환경은 GPU 가 없고 HuggingFace 접속이 막혀 있어서 **Qwen/polyglot 모델과 klue/roberta 로는 실행해 보지 못했다.** 첫 실행은 본인 PC 에서 하게 된다. 다운로드가 되는 환경이면 `--profile quick` 부터 돌려볼 것.
-- 대신 무작위 초기화한 소형 GPT-2(바이트 토크나이저) + BiLSTM NER 로 전체 파이프라인(코퍼스→NER→A/B/C→학습→3지표→리포트)이 끝까지 도는 것을 확인했다.
-- 측정 장치 검증: 소형 모델이 원본(A) 문서를 외우게 했더니 추출률이 인명 41.7%·전화 16.7%로 올라갔고, 같은 조건의 가명화(C)에서는 0% 였다.
-  B/C 문서에는 원본 이름이 한 건도 남지 않았다.
-- 위 두 번은 배관/측정 방식 검증일 뿐 논문 결과가 아니다. 논문에 쓸 수치는 본인 환경의 `report.md` 에서 나온다.
+**언어 모델 검증 (3.11절):**
+- 데이터: 연구 대화방의 원본(A), 마스킹(B), 가명 치환(C). 학습 문서 520개(발화 10,384개), 평가 문서 130개(발화 2,595개).
+- 모델: Qwen2.5-0.5B, Polyglot-Ko-1.3B, Qwen2.5-1.5B. 데이터별 난수 시드 3개로 3 × 3 × 3 = 27회 학습. Qwen2.5-3B는 시드 1개로 3회 추가.
+- 학습: LoRA(r = 16, α = 32, 드롭아웃 0.05), AdamW, 학습률 2×10⁻⁴, 유효 배치 8, 최대 768토큰, 20에폭.
+- 추출 공격: 개인정보 직전 문맥(최대 400자)을 주고 탐욕적 복호화로 40토큰 생성. 첫 줄이 실제 값과 같으면 정확 일치, 실제 값으로 시작하면 접두 일치. 유형별 100곳, 도구가 놓친 인명 27곳은 따로 측정.
+- 학습 성능: 3에폭 모델의 평가 문서 PPL. 도구가 탐지한 구간을 뺀 토큰만으로 계산한다(식 5).
 
-## 카카오톡 데이터로 실험 (PC 에서)
+## 논문의 표를 다시 만드는 방법 (연구자 PC)
 
-**이름 사전 (가장 정확한 방법)**: 단톡방은 등장인물이 한정돼 있으므로, NER 후보를 사람이 한 번 검수해 이름 사전을 확정한다.
-```bash
-python tools/name_candidates.py --src <ksef_clean> --ner <새 NER>,<예전 NER> --out <names 폴더>   # 후보 + 검수 html
-# name_review.html 을 브라우저로 열어 [이름/애매/아님] 검수 -> 저장 -> names.json
-python tools/make_abc.py --src <ksef_clean> --ner <새 NER> --names <names.json> --out <ksef_v5>
-```
-이름은 어디에 나오든 지우고(NER 이 놓쳐도), '아님'은 버리고, '애매'('지연' 등)는 NER 이 이름이라고 할 때만 지운다.
-stats.json 의 `ner_recall_on_dict_names` = 검수 사전 기준 NER 단독 재현율. 후보·html·names.json 은 실제 이름이 들어 있으니 PC 밖으로 내보내지 않는다.
+모든 단계는 `python tools/steps.py <단계>`로 실행하며, 각 단계가 하는 일은 `tools/steps.py`의 주석에 적혀 있다.
 
-한 번에: `python retrain.py` (보관 → 원본 정리 → NER 재학습 → A/B/C 생성 → 뷰어, 끝난 단계는 건너뜀),
-확인 후 `python retrain.py --stages lm` 으로 언어모델 실험. 단계별로 하려면 아래 명령을 차례로.
+| 논문 | 명령 | 결과 파일 |
+|---|---|---|
+| 3.4~3.5절 후보 모델과 증류 (M5~M8) | `v11 prep`, `v11 train` (M5) · `boost prep`, `boost train-a` (M6) · `v14 prep`, `v14 train` (M7) · `distill prep`, `distill train`, `distill eval` (M8) | `ner_v16_distill/` (= M8) |
+| 3.7절 대화 단위 판단의 구성 선정 | `room` | `eval_room_lab.json` |
+| 4.1절 정규표현식 | `regexcheck` | `eval_regex.log` |
+| 표 3, 표 4 (공개 모델 46종 비교) | `allpub run` 후 `python tools/allpub_table.py` | `results/allpub_compare*.json` |
+| 표 3의 보정 정밀도 | `strata find`, `strata final R1=…` | `results/final_strata.json` |
+| 표 5 실행 성능 | `bench`, `paperfix int8` | `results/pc_cpu_*.json` |
+| 표 6, 그림 2 (언어 모델 검증) | `llm8 data`, `llm8 run` · `missedllm gold`, `missedllm run` · `llm3b` · `paperfix numbers` (에폭별) | `results/kakao_*/` |
+| 4.9절 추출 위치 재분석 | `paperfix residual [train]` | `results/residual_probe.json` |
 
-```bash
-# 0) 원본 정리: 멘션(@별명)과 이상한 감탄사(아아ㅏ아ㅏㅏㅏ, ㅏㅏㅏ, 으아아악)를 지운 새 오리지널
-python tools/clean_kakao.py --src <기존 ksef 폴더> --out <ksef_clean>
-# 1) 새 NER 로 오리지널 → 제거 / 치환 다시 만들기 (--src 에 정리한 폴더를 쓰면 됨)
-python tools/make_abc.py --src <기존 ksef 폴더> --ner LA2CA/detact_ner_large --out <ksef_v2> --compare-with <기존 ksef 폴더>
-# 2) 3개 모델 × 3시드 × A/B/C 학습·평가
-python run_all.py --profile kakao --abc-dir <ksef_v2> --ner-metrics ./ner_large_sentence/ner_metrics.json
-```
-치환은 기본이 `--pseudo-style v2` 다: 흔한 이름 음절로 만든 가명, 끝 글자 받침 유무를 원본과 맞춰 조사(아/야, 이/가)가
-그대로 맞게, '김민수'와 '민수'는 같은 이름 가명을 공유. 예전 방식은 `--pseudo-style v1`.
-`--pseudo-style v3` 은 v2 에 더해 받침 종류(없음 / ㄹ / 그 밖)까지 맞춘다. ㄹ 받침 뒤의 '(으)로'는 '로'가 붙으므로
-('하늘로'), v3 이어야 '하늘로' 같은 문장이 어색해지지 않는다. 라이브러리(`Deidentifier.pseudonymize`)는 v3 을 쓴다.
-논문의 실험 데이터는 v2 로 만들었으므로, 그 결과를 다시 만들 때는 v2 를 쓴다. 비교: `python tools/regex_eval.py --pseudo --pseudo-style v3`.
-이미 만든 폴더에서 치환만 바꾸려면 `--reuse <ksef_v2> --out <ksef_v3>` (NER 없이 오리지널·제거를 그대로 복사, 탐지 위치 동일).
+공개 모델 46종의 저장소 이름과 고정한 버전(커밋)은 `tools/hub_models.py`에 있고, 같은 내용을 [`paper/공개모델_46종.md`](paper/공개모델_46종.md)에 표로 정리하였다.
 
-끝나면 `report.md` 와 함께 논문 형식의 `paper_results.md`(표 1~4, 통계 검정, 결과 서술 초안)가 자동으로 생긴다.
-결과만 다시 정리하려면 `python tools/paper_report.py --results results/<폴더> --ner-metrics <ner_metrics.json>`.
-메시지 20줄을 문서 하나로 묶어 학습한다. 카카오톡 데이터에는 QA 정답이 없으므로 지표는 PPL(원본 테스트)과 PII 추출률이다.
-추출 공격 지점은 제거 데이터의 태그 위치(= 탐지된 개인정보)라서, 탐지가 놓친 이름은 측정에서도 빠진다.
-
-## 데이터
-
-- 기본값(`data.source: synthetic`): 코드가 한국어 단톡방 코퍼스를 생성한다 (`pipeline/synth.py`). 실제 카카오톡 데이터는 저장소에 없다.
-- **본인 데이터를 쓰려면** `data.source: jsonl`, `data.jsonl_dir: <폴더>` 로 지정하고 `train.jsonl / test.jsonl / ner_train.jsonl / ner_test.jsonl` 을 둔다. 한 줄 스키마:
-
-```json
-{"id": "d1", "text": "민수: 안녕\n지연: ...",
- "entities": [{"start": 0, "end": 2, "label": "PER"}, {"start": 30, "end": 43, "label": "PHONE"}],
- "qa": [{"q": "민수의 취미는?", "a": "등산", "q_entities": [{"start": 0, "end": 2, "label": "PER"}]}]}
-```
-  `entities` 는 정답 라벨(탐지 recall 계산·NER 학습·추출 공격 지점 지정에 사용). `probe: true` 를 붙인 엔티티가 추출 공격 대상이며,
-  아무 곳에도 `probe` 가 없으면 PER 를 제외한 구조화 PII(전화/이메일/주민번호) 전부가 대상이 된다.
-
-## NER 에 대해 (중요)
-
-1. **`python train_ner.py`** 로 KLUE-NER 파인튜닝 → `./finetuned_ner`. 결과는 `ner_metrics.json` 에 글자 단위 기준으로 저장된다
-   (전체 F1, 인명 PS 의 P/R/F1, PS bias 를 0~3 으로 바꿨을 때의 P/R 변화). 주요 옵션:
-   - `--chat-aug 6000` : 채팅체 합성 문장(가상 이름의 호격·조사 꼴 + ㅋㅋ·ㅇㅃㄴ 같은 비이름 표현)을 학습에 섞어 카카오톡 말투에 적응.
-     같은 생성기·다른 시드로 만든 채팅체 평가셋의 PS P/R/F1 도 `ner_metrics.json` 의 `chat_synthetic` 에 기록 (`pipeline/chat_ner.py`)
-   - `--model klue/roberta-large` : 큰 모델
-   - `--mode sentence` : 문장을 통째로 토크나이즈 (기본 `char` 는 글자 하나씩)
-   - `--epochs 10 --lr 3e-5 --batch 8 --grad-accum 2` : 최적 체크포인트는 PS F1 기준, early stopping 2
-   - `--eval-only LA2CA/detact_ner` : 학습 없이 기존 모델 평가 (private 이면 `huggingface-cli login` 먼저)
-2. `run_all.py` 는 기본적으로 `ner.pretrained_dir: finetuned_ner`(폴더 또는 `LA2CA/detact_ner` 같은 허브 id)를 읽어 그 모델로 대화 코퍼스의 인명(PS)을 탐지한다.
-   폴더가 없으면 경고 후 합성 코퍼스로 새로 학습한다(이때 F1 은 문장이 정형화돼 1.0 근처가 나오므로 논문 값과 무관).
-3. `report.md` 에는 두 숫자가 구분되어 나온다: ① KLUE 검증 F1(뉴스 문장, 논문에 인용할 값), ② 그 모델을 합성 대화에 적용한 인명 F1.
-   뉴스로 학습한 모델이 채팅체에서 놓치는 이름은 B·C 에도 그대로 남아 PII 추출률이 0 이 아니게 될 수 있다(논문 5장의 한계점).
-4. 입력 방식은 `train_ner.py` 가 남긴 `ksef_ner.json` 을 보고 학습 때와 똑같이 맞춘다(없으면 글자 단위). 다른 개체명(LC/OG/…)은 무시하고 `ner.person_labels`(기본 PS, PER) 만 쓴다. `ner.ps_bias` 를 올리면 이름을 덜 놓친다(대신 오탐 증가) — 값은 `ner_metrics.json` 의 `ps_bias_sweep` 을 보고 고른다.
-5. 이 효과를 더 보려면 `preprocess.name_miss_rate: 0.15` 같은 **시뮬레이션 변수**를 줄 수 있다. 기본 0 이며, 쓰면 `report.md` 설정란에 표시된다.
-
-## 비식별화 라이브러리와 모델 파일 (배포)
-
-비식별화 기능만 따로 설치해 쓸 수 있다. 인터넷 연결 없이 CPU 만으로 동작한다.
+## 오프라인 라이브러리 (논문 3.9절)
 
 ```bash
-pip install .            # 이 폴더에서. 설치 이름은 kodeid (torch, transformers 필요)
+pip install .            # 설치 이름 kodeid (torch, transformers 필요)
 ```
 ```python
 from kodeid import Deidentifier
-d = Deidentifier.from_file("m8.kodeid")                 # 모델 파일 하나. 작은 기기는 quantize=True
-d.find(lines)                                           # 줄마다 [(시작, 끝, 종류)]  종류: PER / PHONE / EMAIL / RRN
-d.mask(lines)                                           # ["[NAME]야 내일 와", "번호 [PHONE]"]
-d.pseudonymize(lines, secret=open("my.key", "rb").read())   # 같은 키면 같은 사람은 늘 같은 가명
+d = Deidentifier.from_file("m8.kodeid")                        # 모델 파일 하나. 작은 기기는 quantize=True
+d.find(lines)                                                  # 줄마다 [(시작, 끝, 종류)]  종류: PER / PHONE / EMAIL / RRN
+d.mask(lines)                                                  # ["[NAME]야 내일 와", "번호 [PHONE]"]
+d.pseudonymize(lines, secret=open("my.key", "rb").read())      # 같은 키면 같은 사람은 늘 같은 가명
 ```
 ```bash
-kodeid info   m8.kodeid                                 # 설정, 배포 조건, 설명서
-kodeid mask   m8.kodeid chat.txt -o out.txt             # 한 줄에 발화 하나, 파일 하나 = 대화 하나
+kodeid mask   m8.kodeid chat.txt -o out.txt                    # 한 줄에 발화 하나, 파일 하나 = 대화 하나
 kodeid pseudo m8.kodeid chat.txt -o out.txt --key-file my.key
 ```
 
-**모델 파일(.kodeid)** 은 모델 폴더를 설정(기준값 0.8, 전파 3회·0.5, 배제 5회·0.3)·파일별 SHA-256·설명서와 함께 묶은 파일 하나다
-(`pipeline/bundle.py`). 가중치와 토크나이저만 담고, 학습 기록과 PC 의 폴더 경로는 담지 않는다. 불러올 때 확인값이 다르면 거부한다.
+모델 파일(`.kodeid`)은 가중치·토크나이저·설정(임계값 0.8, 전파 3회·0.5, 배제 5회·0.3)·파일별 SHA-256을 묶은 파일이다(`pipeline/bundle.py`, `tools/steps.py pack`).
+학습 기록과 PC의 폴더 경로는 담지 않으며, 확인값이 다르면 불러오지 않는다. 공개 배포는 승인 뒤에 한다(위 '없는 것' 참고).
 
-```bash
-python tools/steps.py pack          # PC: ./ner_v16_distill -> C:\ksef_data\release\m8.kodeid (+ .sha256), 결과 일치 확인. 본인 기기 전용(local-only)
-python tools/steps.py pack fp16     # 가중치 16비트 (크기 절반)
-```
+## 연구 수행과 도구 사용
 
-**공개 배포는 국립국어원의 결과물 공개 승인을 받은 뒤에 한다.** M8 은 모두의 말뭉치로 학습한 모델이다.
+대화방 참여자의 동의를 받는 일, 평가 세트의 인명 정답 표시, 모든 학습과 실험의 실행과 결과 판단은 연구자가 직접 하였다.
+코드 작성과 문서 정리에는 AI 코딩 도구(Claude Code)의 도움을 받았으며, 그 코드는 연구자 PC에서 직접 실행해 숫자를 확인하였다.
+저장소의 `claude/…` 브랜치와 '○차 검토 반영' 같은 커밋 메시지는 이 작업 과정의 기록이다.
 
-```bash
-python tools/steps.py pack public                       # 승인 뒤: 공개 배포용으로 다시 묶기 (CC BY-NC-SA 4.0)
-hf auth login                                           # PC 터미널에서 직접 (키는 채팅·파일에 남기지 않는다)
-python tools/steps.py publish <계정/저장소 이름>          # 모델 파일 + 확인값 + 설명서를 Hugging Face 모델 저장소에 올린다
-```
-
-- 학습 자료는 어떤 경우에도 공개하지 않는다. 국립국어원 모두의 말뭉치·AI Hub 자료·실제 대화와 거기서 만든 목록은
-  PC 밖으로 내보내지 않는다. 모델 파일에는 가중치와 토크나이저만 들어간다.
-- 승인 전에는 local-only 파일을 본인 기기(예: 라즈베리 파이)에 USB·집 안 네트워크로만 옮겨 쓴다. `publish` 는 local-only 파일을 거부한다.
-- 모델 파일은 크기가 커서 git 저장소에는 올리지 않는다 (`.gitignore` 의 `*.kodeid`).
-- 실제 이름을 학습한 모델(연구 대화방으로 미세 조정한 것 등)은 공개용으로 묶지 않는다.
-
-## 구조
+## 폴더 구조
 
 ```
-train_ner.py          KLUE-NER 파인튜닝 (인명 탐지 모델)
-run_all.py            전체 실행 진입점
-config.yaml           설정 + smoke/quick/full 프로파일
-pipeline/synth.py     합성 코퍼스(대화·QA·정답 엔티티)
-pipeline/pii.py       정규식 + NER 탐지, 마스킹, HMAC-SHA256 결정적 가명화(가상 인명 사전)
-pipeline/ner.py       문자 단위 인명 NER (hf / bilstm)
-pipeline/preprocess.py  A/B/C 데이터셋 생성, 탐지 통계, 추출 공격용 prefix
-pipeline/lm.py        LoRA/전체 파인튜닝, PPL, QA, PII 추출 평가
-pipeline/report.py    표·통계·CSV
-pipeline/deid_api.py  비식별화 라이브러리 (Deidentifier: find / mask / pseudonymize)
-pipeline/bundle.py    모델 파일(.kodeid) 만들기·읽기
-pipeline/cli.py       명령줄 (kodeid info / mask / pseudo)
-tools/pack_model.py   모델 폴더 -> 모델 파일, 결과 일치 확인
-tools/publish_model.py  모델 파일을 Hugging Face 모델 저장소에 올리기
+pipeline/            탐지(pii.py, ner.py), 대화 단위 판단, 비식별화 데이터 생성(abc.py), 언어 모델 학습·평가(lm.py),
+                     라이브러리(deid_api.py, bundle.py, cli.py)
+tools/               PC 실험 단계(steps.py)와 각 단계의 평가 도구 (모두 숫자만 출력)
+train_ner.py         인명 탐지 모델 학습
+run_all.py           언어 모델 실험 (논문은 --profile kakao 만 사용)
+config.yaml          설정
+paper/src/           논문 원고를 만드는 소스 (content_ner.py, build.py)
+paper/slides/        발표 자료와 발표 스크립트를 만드는 소스
+paper/최종_1216_심사반영/   최종 제출본 (논문, 발표 자료, 발표 스크립트, 연구초록)
+paper/제출본_1214/, paper/최종_1216/   이전 제출본
+docs/                초기 초안 때의 작업 메모
 ```
 
-가명화 비밀키는 `work/*/secret.key` 에 생성된다(또는 환경변수 `KSEF_SECRET`). **저장소에 올리지 말 것**(`.gitignore` 처리됨).
-`pseudonym_map.json` 은 해시→가명만 담고 원본 값은 담지 않는다.
+## 초기 버전의 기능 (지금 논문에는 쓰지 않음)
+
+이 저장소는 2026년 10월, 이전 주제(「대규모 언어 모델 학습 시 개인정보 비식별화 방식이 모델 성능에 미치는 영향」)의 실험 코드로 시작하였다.
+그때 만든 합성 대화 생성(`pipeline/synth.py`), 질의응답(QA) 평가, `run_all.py`의 `smoke`·`quick`·`full` 프로필, `colab.ipynb`는 남아 있지만
+지금 논문의 결과에는 쓰지 않았다. 그때의 작업 메모는 [`docs/초기_초안_작업메모_2026-10.md`](docs/초기_초안_작업메모_2026-10.md)에 있다.
+
+## 비밀키와 개인정보 파일
+
+가명 치환의 비밀키(`secret.key`), 가명 대응표, 정답 파일, 비식별화 데이터, 결과 파일은 `.gitignore`로 막아 저장소에 올리지 않는다.
