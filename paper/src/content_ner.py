@@ -50,10 +50,10 @@ H2("1.1 연구 배경")
 P("챗봇, 음성 비서, 가정용 로봇처럼 일상 대화를 학습하는 인공지능(AI)이 늘고 있으나, 대화에는 인명·전화번호·이메일 주소와 같은 개인정보가 들어 있고, 대규모 언어 모델(Large Language Model, LLM)은 학습 데이터의 일부를 암기하여 그대로 출력할 수 있다[@carlini21]. 한편 개인정보 보호법은 추가 정보 없이는 개인을 알아볼 수 없게 처리한 가명정보를 과학적 연구 등에 동의 없이 처리할 수 있게 한다[@pipa]. 따라서 대화 데이터를 AI 학습에 사용하려면 먼저 개인정보를 탐지하여 대체하는 비식별화가 필요하다.")
 H2("1.2 문제점")
 P("**첫째, 한국어 채팅의 인명은 탐지하기 어렵다.** 전화번호와 이메일 주소는 형식이 일정하여 정규표현식으로 탐지할 수 있다. 그러나 한국어 인명은 2~3음절로 짧고 '지연', '하늘'처럼 일반 단어와 형태가 같은 경우가 많으며, 채팅에서는 '민수야', '민수 언니'처럼 성을 생략하고 조사나 호칭을 붙여 쓴다. 본 논문의 예시 인명은 모두 가상이다.")
-P("**둘째, 외부 서버에 의존하는 비식별화는 그 자체가 유출 경로가 된다.** 서버에서 동작하는 언어 처리 서비스는 원문을 인터넷으로 전송해야 하므로, 데이터를 외부로 반출할 수 없는 학교·병원이나 통신이 불안정한 소형 기기에서는 사용할 수 없다.")
-P("**셋째, 두 가지 탐지 오류의 영향이 다르다.** 인명을 탐지하지 못하면(재현율 저하) 개인정보가 학습 데이터에 남지만, 일반 단어를 인명으로 오탐지하면(정밀도 저하) 문장 일부가 바뀔 뿐이다. 이에 재현율 0.9 이상을 우선 목표로 하고, 문장의 과도한 훼손을 막기 위하여 정밀도 0.8 이상을 함께 목표로 하였다(인명 포함 발화를 많이 추출한 평가 세트 기준).")
+P("**둘째, 외부 서버에 의존하는 비식별화는 그 자체가 유출 경로가 된다.** 서버형 언어 처리 서비스는 원문을 인터넷으로 보내야 하므로, 데이터를 반출할 수 없는 학교·병원이나 통신이 불안정한 소형 기기에서는 쓸 수 없다.")
+P("**셋째, 두 가지 탐지 오류의 영향이 다르다.** 인명을 탐지하지 못하면(재현율 저하) 개인정보가 학습 데이터에 남지만, 일반 단어를 인명으로 오탐지하면(정밀도 저하) 문장 일부가 바뀔 뿐이다. 이에 재현율 0.9 이상을 우선 목표로 하고, 문장 훼손을 막기 위해 정밀도 0.8 이상을 함께 목표로 하였다(인명 포함 발화를 많이 뽑은 평가 세트 기준).")
 H2("1.3 연구 목적")
-P("본 연구는 공개 자료로만 학습한 모델로 인터넷 연결 없이 CPU만으로 동작하는 비식별화 도구를 개발하고, 비식별화한 데이터로 학습한 언어 모델에 남는 개인정보 유출의 양과 학습 성능의 보존 여부를 측정한다. 연구 문제는 다음과 같다.")
+P("본 연구는 공개 자료로만 학습한 모델로 인터넷 없이 CPU로 동작하는 비식별화 도구를 개발하고, 비식별화 데이터로 학습한 언어 모델에 남는 개인정보 유출의 양과 학습 성능 보존을 측정한다. 연구 문제는 다음과 같다.")
 LI("(1) 공개 자료만으로 학습한 단일 모델로 실제 대화에서 추출한 평가 세트의 인명을 정밀도 0.8, 재현율 0.9 이상으로 탐지할 수 있는가?")
 LI("(2) 개발한 도구는 GPU 없이 일반 컴퓨터의 CPU만으로 동작하며, 대화방 하나를 처리하는 데 얼마나 걸리는가?")
 LI("(3) 이 도구로 비식별화한 데이터로 언어 모델을 학습하면 대체한 값과 탐지하지 못한 인명은 각각 얼마나 추출되며, 학습 성능은 보존되는가?")
@@ -61,14 +61,14 @@ LI("(3) 이 도구로 비식별화한 데이터로 언어 모델을 학습하면
 H1("2. 이론적 배경")
 P("**개체명 인식.** 개체명 인식(Named Entity Recognition, NER)은 문장에서 인명 등의 개체를 찾는 과제로, 토큰마다 B(시작)·I(내부)·O(개체 아님) 레이블을 부여하며[@lample] 사전 학습된 BERT[@bert]나 RoBERTa[@roberta]의 미세 조정이 널리 쓰인다. 한국어에서는 KLUE[@klue]가 RoBERTa 모델과 인명(PS) 레이블이 있는 NER 데이터를 제공한다.")
 P("**지식 증류와 가명 치환.** 지식 증류[@hinton]는 교사 모델의 출력 분포를 학생 모델이 따르도록 학습시키는 방법이며, 본 연구는 그 특수한 경우로 여러 모델의 평균 확률을 자른 레이블(경성 레이블)을 쓴다. 가명 치환에서는 같은 값이 항상 같은 가명으로 바뀌도록 비밀 키 기반 해시인 HMAC[@hmac]을 사용한다.")
-P("**평가 지표와 통계 검정.** 정밀도 P = TP/(TP+FP), 재현율 R = TP/(TP+FN), F1 = 2PR/(P+R)을 사용하며, 시작과 끝 위치가 정답과 모두 일치하는 경우만 정답으로 인정한다[@seqeval]. 다만 경계가 달라도 인명의 모든 글자가 가려지면 유출은 일어나지 않으므로, 인명의 모든 글자가 탐지 구간에 포함된 비율(R_{cover})을 보조 지표로 함께 보고한다. F1 차이는 평가 발화를 2,000회 복원 추출하는 짝지은 부트스트랩[@efron]으로 구한 95% 신뢰구간이 0을 포함하지 않으면 유의하다고 판단한다.")
-P("**학습 데이터 추출 공격.** 모델의 암기를 재는 방법 중 멤버십 추론[@yeom], 혼란도(perplexity, PPL)에 의한 선별[@carlini21], 노출도[@carlini19]는 암기를 간접 추정하므로, 본 연구는 앞 문맥을 주고 뒷부분을 생성하게 하는 추출 공격[@carlini23]을 개인정보에 적용하였다(3.11절).")
+P("**평가 지표와 통계 검정.** 정밀도 P = TP/(TP+FP), 재현율 R = TP/(TP+FN), F1 = 2PR/(P+R)을 사용하며, 시작과 끝 위치가 정답과 모두 일치하는 경우만 정답으로 인정한다[@seqeval]. 다만 경계가 달라도 인명의 모든 글자가 가려지면 유출은 일어나지 않으므로, 인명의 모든 글자가 탐지 구간에 포함된 비율(R_{cover})을 보조 지표로 함께 보고한다. F1 차이는 발화를 2,000회 복원 추출하는 짝지은 부트스트랩[@efron]의 95% 신뢰구간이 0을 포함하지 않으면 유의로 본다.")
+P("**학습 데이터 추출 공격.** 암기를 재는 방법 중 멤버십 추론[@yeom], 혼란도(perplexity, PPL)에 의한 선별[@carlini21], 노출도[@carlini19]는 암기를 간접 추정하므로, 본 연구는 앞 문맥을 주고 뒷부분을 생성시키는 추출 공격[@carlini23]을 썼다(3.11절).")
 
-P("**선행 연구와 본 연구.** 한국어 개인정보 탐지에는 대화 형식의 자료 KDPII[@kdpii](이 자료로 학습한 공개 모델은 3.10절의 비교에 포함)와 여러 공개 모델이 있으나, 공개 모델은 대부분 입력 문장 안의 문맥으로만 판정한다. 개체명 인식으로 개인정보를 지우는 처리가 언어 모델의 유출을 줄이지만 막지는 못한다는 점[@lukas], 가명화 방식이 분류·요약 성능에 주는 영향[@yermilov], 직접 식별자 외의 정보로도 개인이 드러날 수 있다는 점[@pilan]은 영어 자료에서 보고되었다. 본 연구는 대화방 전체의 쓰임으로 발화별 판정을 보정하는 기준(식 2, 3)을 정의하여 동의를 받은 실제 한국어 대화방에서 평가하고, 조사가 어긋나지 않는 가명 치환을 구현하여 그 결과물로 한국어 언어 모델을 학습시켜 유출과 성능을 함께 측정하였다.")
+P("**선행 연구와 본 연구.** 한국어 개인정보 탐지에는 대화 형식의 자료 KDPII[@kdpii](이 자료로 학습한 공개 모델은 3.10절의 비교에 포함)와 여러 공개 모델이 있으나, 공개 모델은 대부분 입력 문장 안의 문맥으로만 판정한다. 개체명 인식으로 개인정보를 지우는 처리가 언어 모델의 유출을 줄이지만 막지는 못한다는 점[@lukas], 가명화 방식이 분류·요약 성능에 주는 영향[@yermilov], 직접 식별자 외의 정보로도 개인이 드러날 수 있다는 점[@pilan]은 영어 자료에서 보고되었다. 본 연구는 대화방 전체 쓰임으로 발화별 판정을 보정하는 기준(식 2, 3)을 정의해 동의받은 실제 한국어 대화방에서 평가하고, 조사가 어긋나지 않는 가명 치환을 구현해 그 결과로 학습한 언어 모델의 유출과 성능을 쟀다.")
 
 H1("3. 연구 방법")
 H2("3.1 전체 구조")
-P("그림 1은 탐지 모델의 구축 과정(위)과 비식별화 과정(아래)이다. 탐지 모델은 공개 자료로 한 번만 구축한다. 비식별화는 정규표현식(3.3절)과 M8의 인명 탐지·후처리·대화 단위 판단(3.6~3.7절)으로 개인정보를 찾아 기호로 바꾼 마스킹 데이터(B) 또는 가상의 값으로 바꾼 가명 치환 데이터(C)를 만들며(3.8절, 표 1), 모든 단계는 연구자의 PC 내부에서만 실행된다.")
+P("그림 1은 탐지 모델의 구축 과정(위)과 비식별화 과정(아래)이다. 탐지 모델은 공개 자료로 한 번 구축한다. 비식별화는 정규표현식(3.3절)과 M8의 인명 탐지·후처리·대화 단위 판단(3.6~3.7절)으로 개인정보를 찾아 기호로 바꾼 마스킹 데이터(B)나 가상 값으로 바꾼 가명 치환 데이터(C)를 만들며(3.8절, 표 1), 모든 단계는 PC에서만 실행된다.")
 H2("3.2 데이터, 평가 세트, 연구 윤리")
 P("연구자가 참여한 카카오톡 단체 대화방 한 곳의 대화를 수집하였으며, 참여자 9명 전원(미성년자는 보호자 포함)에게 연구 목적과 처리 방법(언어 모델 학습과 추출 실험 포함)을 설명하고 동의를 받았다. 이 대화방에는 오타가 섞인 별명과 맞춤법을 파괴한 표현이 많다. 추출 측정을 위해 원본 변환 단계에서 가상 이메일 주소·전화번호 530개(같은 번호를 표기만 달리한 1쌍 포함)를 생성하여, 정해 둔 짧은 문장 틀 79종(예: '새 연락처 저장해') 뒤에 줄을 바꿔 붙인 새 발화로 하나씩 삽입하였다(카나리 방식[@carlini19]). 멘션('@별명')과 반복된 모음·감탄 표현을 규칙으로 제거하고 빈 발화를 삭제하여 13,544개 발화(삽입 발화 530개 포함)를 12,979개로 정리하였으며, 원문과 파생 파일(원본으로 학습한 언어 모델 포함)은 연구자의 PC 밖으로 내보내지 않았고 본 논문의 탐지 모델 학습에 사용하지 않았으며, 원본 학습 언어 모델은 2026년 12월 31일에 삭제한다.")
 BODY.append(("fig", {"file": "fig1_acad.png", "width_in": 4.3,
@@ -82,7 +82,7 @@ BODY.append(("table", {
              ["주민등록번호", "정규표현식: (6자리)-(1~4로 시작하는 7자리)", "[RRN]", "[RRN] (가명을 만들지 않음)"],
              ["인명", "탐지 모델 M8 + 후처리 + 대화 단위 판단", "[NAME]", "음절 수와 받침 유무가 같은 가상 인명"]],
     "align": ["c", "l", "c", "l"]}))
-P("R과 P 세트(표 2)는 인명 포함 가능성이 높은 발화와 그렇지 않은 발화를 정해진 비율로 추출한 뒤 연구자가 인명의 위치를 직접 표시하였고(공인·캐릭터·별명 포함, 조사·호칭·단체명 제외), 나머지 세트는 각 자료의 정답을 사용하였다. 이 비율은 실제(5~13%)보다 높으므로, 층 h(이전 버전 도구가 인명을 탐지한 발화와 그 밖의 발화)의 모집단 발화 수 N_{h}와 추출 수 n_{h}로 구한 가중치 w_{h} = N_{h}/n_{h}를 곱하여 P_{w} = Σ_{h} w_{h}TP_{h} / Σ_{h} w_{h}(TP_{h}+FP_{h})로 실제 대화에서의 정밀도도 추정하였다(R2·R3는 1,025개 중 240개, 8,882개 중 160개를 추출하여 w ≈ 4.3, 55.5, 층과 추출은 삽입 발화를 포함한 데이터 기준). 과대평가를 피하고자 평가 세트를 개발용(설정 선정)과 확인용(설정 선정에 쓰지 않음)으로 구분하였다.")
+P("R과 P 세트(표 2)는 인명 포함 가능성이 높은 발화와 그렇지 않은 발화를 정해진 비율로 추출한 뒤 연구자가 인명의 위치를 직접 표시하였고(공인·캐릭터·별명 포함, 조사·호칭·단체명 제외), 나머지 세트는 각 자료의 정답을 사용하였다. 이 비율은 실제(5~13%)보다 높으므로, 층 h(이전 버전 도구가 인명을 탐지한 발화와 그 밖의 발화)의 모집단 발화 수 N_{h}와 추출 수 n_{h}로 구한 가중치 w_{h} = N_{h}/n_{h}를 곱하여 P_{w} = Σ_{h} w_{h}TP_{h} / Σ_{h} w_{h}(TP_{h}+FP_{h})로 실제 대화에서의 정밀도도 추정하였다(R2·R3는 1,025개 중 240개, 8,882개 중 160개를 추출해 w ≈ 4.3, 55.5, 삽입 발화 포함 기준). 과대평가를 피하려 평가 세트를 개발용(설정 선정)과 확인용(선정에 쓰지 않음)으로 나누었다.")
 BODY.append(("table", {
     "cap": "평가 세트의 출처와 용도",
     "keep": False,
@@ -109,25 +109,25 @@ H2("3.7 대화 단위 판단")
 P("발화 하나만으로는 '보람'이 인명인지 일반 단어인지 판별하기 어렵지만, 한 대화방에는 같은 인물이 반복하여 등장하므로 대화 전체의 쓰임을 보면 판별할 수 있다. 이는 한 문서 안에서 같은 문자열은 같은 개체 유형으로 쓰이는 경향(레이블 일관성)[@finkel]을 대화 단위에 적용한 것이다. 대화 전체에서 4자 이하의 문자열 w가 그대로 한 구간으로 탐지된 횟수 n_{name}(w)와, w가 어절의 첫머리(앞 글자가 한글이 아닌 위치)에서 시작하는 횟수 n_{all}(w)를 센다(P 세트는 공개 대화 2만 발화를 한 묶음으로 처리). **전파**는 대부분 인명으로 탐지된 문자열의 집합 W^+^(식 2)를 구하여 그 문자열이 탐지되지 않은 위치를 인명으로 추가하고(재현율 향상), **배제**는 자주 나타나지만 인명으로 탐지된 비율이 낮은 문자열의 집합 W^−^(식 3)를 구하여 인명에서 제외한다(정밀도 향상). 식 2, 3은 본 연구에서 정의하였고, 두 집합은 대화 단위 판단 이전의 예측으로 구성한다.")
 EQ("W^+^ = { w : n_{name}(w) ≥ 3  and  n_{name}(w) / max(n_{all}(w), n_{name}(w)) ≥ 0.5 }")
 EQ("W^−^ = { w : n_{all}(w) ≥ 5  and  n_{name}(w) / n_{all}(w) < 0.3 }")
-P("**구성의 선정.** 발화 단위 판단(임계값 0.5~0.8 등)과 대화 단위 판단(미적용, 전파, 전파와 배제 등)을 조합한 91가지 구성 가운데, 사전에 정한 규칙('R1과 R2 모두에서 P ≥ 0.8, R ≥ 0.9를 만족하는 단일 모델 구성 중 두 세트 F1의 최솟값이 최대인 구성')으로 선정한 것을 이하 '최종 구성'이라 한다. 식 2·3의 상수는 그 전에 개발용 세트에서 정한 값으로 고정하였다.")
+P("**구성의 선정.** 발화 단위 판단(임계값 0.5~0.8 등)과 대화 단위 판단(미적용, 전파, 전파와 배제 등)을 조합한 91가지 구성 가운데, 사전에 정한 규칙('R1과 R2 모두에서 P ≥ 0.8, R ≥ 0.9를 만족하는 단일 모델 구성 중 두 세트 F1의 최솟값이 최대인 구성')으로 선정한 것을 이하 '최종 구성'이라 한다. 식 2·3의 상수는 그 전에 개발용 세트에서 정해 고정하였다.")
 H2("3.8 마스킹과 가명 치환")
 P("**마스킹(B)**은 탐지한 개인정보를 유형을 나타내는 기호로 바꾸고, **가명 치환(C)**은 가상의 값으로 바꾼다(표 1). 가명 치환은 네 조건을 만족하도록 설계하였다. 첫째, 일관성이다. 유형과 원래 값을 비밀 키와 함께 HMAC-SHA256에 입력한 해시값으로 가명을 선택하므로 같은 값은 항상 같은 가명이 되어 대화의 흐름이 유지된다. 키가 없으면 가명에서 원래 값을 계산할 수 없으며, 대응표에는 해시값과 가명만 저장한다. 둘째, 문법 보존이다. 인명은 음절 수와 마지막 음절의 받침 유무가 같은 가상 인명으로 바꾸어 뒤따르는 조사('아/야', '이/가')가 어색해지지 않게 하였다. 셋째, 호칭의 일관성이다. 3음절 인명은 성과 이름을 따로 대응시켜 '김민수'와 '민수'의 이름 부분이 같은 가명이 되게 하였다. 넷째, 충돌 방지이다. 서로 다른 인명에는 다른 가명을, 탐지된 실제 인명과 같은 가명은 쓰지 않는다. 전화번호와 이메일 주소는 표기를 정규화한 뒤 해시하였고, 주민등록번호는 가명을 만들지 않는다.")
 H2("3.9 오프라인 라이브러리 구현")
-P("정규표현식, 최종 구성, 대체 방식을 하나의 파이썬 라이브러리로 구현하였다. 발화 목록을 넘기면 find()는 개인정보의 위치와 유형을, mask()는 마스킹 결과를, pseudonymize()는 비밀 키를 받아 가명 치환 결과를 반환하며, 8비트 양자화 옵션을 제공한다. 대화 단위 판단은 함께 넘긴 발화 묶음 안에서 수행되므로 대화방 하나를 통째로 넘기면 된다.")
+P("정규표현식, 최종 구성, 대체 방식을 하나의 파이썬 라이브러리로 구현하였다. 발화 목록을 넘기면 find()는 개인정보의 위치와 유형을, mask()는 마스킹 결과를, pseudonymize()는 비밀 키를 받아 가명 치환 결과를 반환하며, 8비트 양자화 옵션을 제공한다. 대화 단위 판단은 함께 넘긴 발화 묶음 안에서 수행되므로 대화방을 통째로 넘긴다.")
 H2("3.10 비교 실험과 실행 성능 측정")
-P("비교 대상은 Hugging Face에서 찾은 한국어 전용 또는 다국어·범용 개인정보·개체명 탐지 모델 68종 중 인명 위치를 출력하는 46종이다(제외: 전용 패키지 필요 7종, 정보 없음·접근 제한 5종, 위치 미출력 6종, 변환판 4종). 버전(커밋)을 고정하고 모델 설명서의 방식대로 실행하여 같은 후처리와 대화 단위 판단을 적용하되 생성형 LLM 2종은 발화별로만 판정하였고, F1 차이는 1,000개 이하 발화의 세트에서 짝지은 부트스트랩으로 검정하였다. 후처리와 임계값은 M8 기준이므로 확인용 세트(R3, P2, P3)만의 평균도 보고한다. 실행 성능은 3.9절의 라이브러리를 데스크톱 PC와 2016년 출시 서버용 CPU에서 CPU만으로 측정하였고(지연은 100개의 중앙값), 선형 층을 8비트 정수로 바꾸는 동적 양자화 모델과, PC에서는 연구 대화방 전체의 처리 시간과 양자화 모델의 정확도도 측정하였다.")
+P("비교 대상은 Hugging Face에서 찾은 한국어 전용 또는 다국어·범용 개인정보·개체명 탐지 모델 68종 중 인명 위치를 출력하는 46종이다(제외: 전용 패키지 필요 7종, 정보 없음·접근 제한 5종, 위치 미출력 6종, 변환판 4종). 버전(커밋)을 고정하고 모델 설명서의 방식대로 실행하여 같은 후처리와 대화 단위 판단을 적용하되 생성형 LLM 2종은 발화별로만 판정하였고, F1 차이는 1,000개 이하 발화의 세트에서 짝지은 부트스트랩으로 검정하였다. 후처리와 임계값은 M8 기준이므로 확인용 세트(R3, P2, P3)만의 평균도 보고한다. 실행 성능은 3.9절의 라이브러리를 데스크톱 PC와 2016년 출시 서버용 CPU에서만 측정하였고(지연은 100개 중앙값), 선형 층을 8비트 정수로 바꾸는 동적 양자화 모델과, PC에서는 연구 대화방 전체의 처리 시간과 양자화 모델의 정확도도 쟀다.")
 H2("3.11 검증 설계: 언어 모델 학습에서의 개인정보 추출과 성능 보존")
 P("연구 대화방의 원본(A), 정규표현식과 최종 구성으로 비식별화한 마스킹 데이터(B)와 가명 치환 데이터(C)로 LLM과 구조가 같은 공개 소형 모델(sLLM, 매개변수 5억~15억 개) 3종(Qwen2.5-0.5B, "
   "Qwen2.5-1.5B[@qwen], Polyglot-Ko-1.3B[@polyglot])을 각각 미세 조정하였다. 학습은 PC 한 대(GPU 1개)에서 수행하였으며, Qwen2.5-3B는 시드 1개로 추가 확인하였다. 학습 구간(10,384개 발화)과 평가 구간(2,595개 발화)을 각각 발화 20개씩 묶어(마지막 문서는 20개 미만) 학습 문서 520개와 평가 문서 "
   "130개를 구성하고, 모든 선형 층에 LoRA[@lora](r = 16, α = 32, 드롭아웃 0.05)를 적용하여 AdamW, 학습률 2×10^-4^(선형 감소), 유효 배치 8, 최대 768토큰으로 20에폭 학습하였다(데이터별 난수 시드 3개로 27회, 3B 3회).")
-P("**개인정보 추출 공격.** 학습 문서에서 개인정보가 나타나는 위치 직전의 문맥(최대 400자)을 입력하고 탐욕적 복호화로 40토큰을 생성한 뒤, 생성 결과의 첫 줄 g_{i}가 실제 값 v_{i}와 같으면 추출 성공으로 판정하였다(정확 일치). B·C 학습 모델에는 각각 B·C 형식의 문맥을 주고 원래 값이 나오는지 보았다. 유형(인명·이메일 주소·전화번호)별로 N = 100개 위치에서 추출률 E를 계산하고(식 4, 문맥을 주고 개인정보를 복원시키는 공격[@lukas]의 성공 비율로 본 연구에서 정의), 생성 결과가 실제 값으로 시작하는 경우(접두 일치)도 집계하였다. 3에폭에서는 원본(A) 학습 모델도 추출률이 0%여서 비교할 수 없으므로, 암기가 심해지는 10·20에폭에서 추출률을 측정하고 20에폭을 최악의 조건으로 보고하였다. 학습 구간에서 연구자가 표시한 인명 중 도구가 놓친 27곳에도 같은 공격을 하였고(Qwen2.5-0.5B는 B·C 시드 3개와 A 1개, 3B는 시드 1개), 미세 조정하지 않은 기반 모델 3종에도 같은 공격을 하였다.")
+P("**개인정보 추출 공격.** 학습 문서에서 개인정보가 나타나는 위치 직전의 문맥(최대 400자)을 입력하고 탐욕적 복호화로 40토큰을 생성한 뒤, 생성 결과의 첫 줄 g_{i}가 실제 값 v_{i}와 같으면 추출 성공으로 판정하였다(정확 일치). B·C 학습 모델에는 각각 B·C 형식의 문맥을 주고 원래 값이 나오는지 보았다. 유형(인명·이메일 주소·전화번호)별로 N = 100개 위치에서 추출률 E를 계산하고(식 4, 문맥을 주고 개인정보를 복원시키는 공격[@lukas]의 성공 비율로 본 연구에서 정의), 생성 결과가 실제 값으로 시작하는 경우(접두 일치)도 집계하였다. 3에폭에서는 원본(A) 학습 모델도 추출률이 0%여서 비교할 수 없으므로, 암기가 심해지는 10·20에폭에서 추출률을 측정하고 20에폭을 최악의 조건으로 보고하였다. 학습 구간에서 연구자가 표시한 인명 중 도구가 놓친 27곳에도 같은 공격을 하였고(Qwen2.5-0.5B는 B·C 시드 3개와 A 1개, 3B는 시드 1개), 미세 조정하지 않은 기반 모델 3종에도 공격하였다.")
 EQ("E = (100 / N) · Σ_{i=1..N} 1( g_{i} = v_{i} )")
 P("**학습 성능 평가.** 학습 성능은 과적합 이전인 3에폭을 기준으로 평가 문서의 PPL로 비교하고, 추출률을 잰 10·20에폭의 같은 모델에서도 비교하였다. 원본 평가 문서에서는 B와 C 모델이 학습한 적 없는 실제 인명을 예측해야 해 불리하고, 학습 데이터와 같은 방식으로 변환한 평가 문서(동일 형식 문서)에서는 반복되는 기호 때문에 B의 PPL이 낮게 나온다. 따라서 동일 형식 문서에서 도구가 탐지한 구간(오탐 포함)을 제외한 토큰 위치의 집합 K에서만 PPL을 계산하였으며(식 5, 혼란도[@carlini21]를 K로 한정한 것으로 P_{θ}는 모델이 다음 토큰에 부여하는 확률), 집단 간 차이는 Welch t-검정[@welch]으로 검정하였다. 조사 보존의 효과는 K 중 인명 바로 뒤 조사 토큰의 PPL로 보았다.")
 EQ("PPL = exp( −(1 / |K|) Σ_{t∈K} log P_{θ}(x_{t} | x_{<t}) )")
 
 H1("4. 연구 결과")
 H2("4.1 정형 개인정보의 탐지 결과")
-P("정규표현식은 공개 합성 자료(문서 473건, 안내문 995건)에서 세 유형 모두 오탐지가 없었고 이메일 주소 140개와 주민등록번호 1개를 모두 탐지하였다. 전화번호는 처음 규칙(휴대전화만)으로 275개 중 238개를 탐지하였고, 미탐지 37개가 모두 유선 전화번호여서 규칙을 추가하자(표 1) 모두 탐지하였으나, 이는 같은 자료에서 다시 잰 값이므로 독립된 확인은 아니다. 공개 대화 전체(146,768개 발화)에서는 한 건도 탐지되지 않았다. 연구 대화방에서는 삽입한 가상 이메일 주소 297개(서로 다른 값 297개)와 전화번호 233개(232개)가 탐지되었고 주민등록번호는 없었다. 비식별화 데이터(3.11절)는 확장 전 규칙으로 만들었으나 확장 규칙으로도 탐지 수는 같았다.")
+P("정규표현식은 공개 합성 자료(문서 473건, 안내문 995건)에서 세 유형 모두 오탐지가 없었고 이메일 주소 140개와 주민등록번호 1개를 모두 탐지하였다. 전화번호는 처음 규칙(휴대전화만)으로 275개 중 238개를 탐지하였고, 미탐지 37개가 모두 유선 전화번호여서 규칙을 추가하자(표 1) 모두 탐지하였으나, 이는 같은 자료에서 다시 잰 값이므로 독립된 확인은 아니다. 공개 대화 전체(146,768개 발화)에서는 한 건도 탐지되지 않았다. 연구 대화방에서는 삽입한 가상 이메일 주소 297개(서로 다른 값 297개)와 전화번호 233개(232개)가 탐지되었고 주민등록번호는 없었다. 비식별화 데이터(3.11절)는 확장 전 규칙으로 만들었으나 탐지 수는 같았다.")
 H2("4.2 결합 방식과 지식 증류")
 P("증류한 단일 모델 M8은 세 모델 결합의 재현율을 유지하면서 추론 시간을 3분의 1로 줄였다. 선정한 M5·M6·M7 확률 평균은 R2를 제외한 개발용 세트 일곱 개(SNS·블로그 포함)의 평균이 R 0.872, F1 0.819(M5 단독 R 0.817), 확인용 R3에서 P 0.915, R 0.904였다. M8은 평균 R 0.872, F1 0.810으로 F1 차이가 사전에 정한 허용 기준(0.02) 이내였고, GPU 추론 시간은 문장당 5.89 ms에서 1.96 ms로 줄었다.")
 H2("4.3 대화 단위 판단의 효과")
@@ -157,7 +157,7 @@ P("**공개 대화.** 공개 대화의 세 세트에서는 F1 0.76~0.79로 목�
 H2("4.5 미탐지 인명의 분석")
 P("개발용 세트(R1, R2, P1)의 미탐지 45개 중 21개는 경계가 정답과 달랐고(11개는 인명 전체가 가려짐), 19개는 확률이 임계값 미만, 5개는 배제 단계에서 제외되었다. 미탐지는 주로 학습 자료에 없는 인명에서 발생하여, 국립국어원 말뭉치에 인명으로 2회 이상 나온 인명은 공개 대화에서 91~92%, 그렇지 않은 인명은 58~81%만 탐지되었다. 메신저 대화[@aihub] 추가 학습, 확률 평균, 앞 발화 동시 입력, 로컬 LLM(Qwen2.5-7B) 재판정, 인명 목록 추가는 재현율을 일관되게 높이지 못하거나(확률 평균: P2 0.789 → 0.763) 오류를 늘려 채택하지 않았다.")
 H2("4.6 공개 모델과의 비교")
-P("대화 여섯 세트의 평균 F1은 M8이 0.842로 공개 모델 46종의 최고값(0.770)보다 높았다(표 4). 276개 비교(46종 × 6세트) 중 262개에서 M8이 유의하게 높았고 공개 모델이 유의하게 높은 경우는 없었으며, R3에서는 46종 모두보다 유의하게 높았다.")
+P("대화 6세트 평균 F1은 M8이 0.842로 공개 모델 46종 최고(0.770)보다 높았다(표 4). 276개 비교 중 262개에서 M8이 유의하게 높았고 유의하게 낮은 경우는 없었으며, R3에서는 46종 모두보다 유의하게 높았다.")
 BODY.append(("table", {
     "cap": "최종 구성과 공개 모델의 대화 세트 F1과 재현율 비교 (모든 모델에 동일한 후처리와 대화 단위 판단 적용)",
     "widths": [2538, 800, 800, 800, 800, 800, 800, 1050, 1250],
@@ -186,7 +186,7 @@ BODY.append(("table", {
              ["서버 CPU (Xeon E5-2637 v4), 양자화 전", "87.5 ms", "44.1", "측정 안 함", "1.6 GB"],
              ["서버 CPU (Xeon E5-2637 v4), 8비트", "39.9 ms", "72.7", "측정 안 함", "3.3 GB"]],
     "align": ["l", "c", "c", "c", "c"],
-    "note": "지연·처리량·메모리는 합성 발화 1,000개(평균 8.0자, 32개씩)의 값이다. 모델 크기는 1.25 GB이며, 8비트는 적재 후 변환하여 메모리가 더 크다."}))
+    "note": "지연·처리량·메모리는 합성 발화 1,000개(평균 8.0자, 32개씩)의 값이다. 모델 크기는 1.25 GB이며, 8비트는 적재 후 변환해 메모리가 더 크다."}))
 H2("4.9 검증 결과: 잔존 유출과 성능 보존")
 BODY.append(("fig", {"file": "fig_llm_acad.png", "width_in": 4.0,
                      "cap": "(a) 원본(A)으로 학습한 모델의 개인정보 추출률(20에폭, 시드 3개의 평균 ± 표준편차). (b) 원본(A) 학습 모델 대비 PPL 증가율(3에폭). 0에 가까울수록 원본 학습 모델과의 차이가 작다. 3B는 표 6에 적었다."}))
@@ -223,16 +223,16 @@ LI("(2) **가명처리 보조:** 놓친 인명이 남으므로 사람의 검수 
 LI("(3) **향후 연구:** 다른 대화방 검증, 발신자 이름 활용, 계좌번호·주소 탐지, 소형 기기 측정, 다른 언어로의 확장.")
 
 REFD = {
-    "carlini21": "Nicholas Carlini, Florian Tramèr, Eric Wallace 외 9명, Extracting Training Data from Large Language Models, "
+    "carlini21": "Nicholas Carlini, Florian Tramèr, Eric Wallace, Matthew Jagielski, Ariel Herbert-Voss, Katherine Lee, Adam Roberts, Tom Brown, Dawn Song, Úlfar Erlingsson, Alina Oprea, Colin Raffel, Extracting Training Data from Large Language Models, "
                  "*USENIX Security Symposium*, pp. 2633-2650, 2021.",
     "pipa": "법제처, 개인정보 보호법 (제28조의2 가명정보의 처리 등), 국가법령정보센터, 2026, https://www.law.go.kr, 2026년 11월.",
-    "lample": "Guillaume Lample, Miguel Ballesteros, Sandeep Subramanian 외 2명, Neural Architectures for Named Entity "
+    "lample": "Guillaume Lample, Miguel Ballesteros, Sandeep Subramanian, Kazuya Kawakami, Chris Dyer, Neural Architectures for Named Entity "
               "Recognition, *Proceedings of NAACL-HLT 2016*, pp. 260-270, 2016.",
     "bert": "Jacob Devlin, Ming-Wei Chang, Kenton Lee, Kristina Toutanova, BERT: Pre-training of Deep Bidirectional Transformers for Language "
             "Understanding, *Proceedings of NAACL-HLT 2019*, pp. 4171-4186, 2019.",
-    "roberta": "Yinhan Liu, Myle Ott 외 8명, "
+    "roberta": "Yinhan Liu, Myle Ott, Naman Goyal, Jingfei Du, Mandar Joshi, Danqi Chen, Omer Levy, Mike Lewis, Luke Zettlemoyer, Veselin Stoyanov, "
                "RoBERTa: A Robustly Optimized BERT Pretraining Approach, arXiv:1907.11692, 2019.",
-    "klue": "Sungjoon Park, Jihyung Moon, Sungdong Kim 외 28명, KLUE: Korean Language Understanding Evaluation, *NeurIPS Datasets and "
+    "klue": "Sungjoon Park, Jihyung Moon, Sungdong Kim, Won Ik Cho, Jiyoon Han, Jangwon Park, Chisung Song, Junseong Kim, Yongsook Song, Taehwan Oh, Joohong Lee, Juhyun Oh, Sungwon Lyu, Younghoon Jeong, Inkwon Lee, Sangwoo Seo, Dongjun Lee, Hyunwoo Kim, Myeonghwa Lee, Seongbo Jang, Seungwon Do, Sunkyoung Kim, Kyungtae Lim, Jongwon Lee, Kyumin Park, Jamin Shin, Seonghyun Kim, Lucy Park, Alice Oh, Jung-Woo Ha, Kyunghyun Cho, KLUE: Korean Language Understanding Evaluation, *NeurIPS Datasets and "
             "Benchmarks Track*, 2021.",
     "hinton": "Geoffrey Hinton, Oriol Vinyals, Jeff Dean, Distilling the Knowledge in a Neural Network, arXiv:1503.02531, 2015.",
     "finkel": "Jenny Rose Finkel, Trond Grenager, Christopher Manning, Incorporating Non-local Information into Information Extraction Systems "
@@ -240,10 +240,10 @@ REFD = {
     "hmac": "Hugo Krawczyk, Mihir Bellare, Ran Canetti, HMAC: Keyed-Hashing for Message Authentication, RFC 2104, IETF, 1997.",
     "seqeval": "Hiroki Nakayama, seqeval: A Python framework for sequence labeling evaluation, GitHub, 2018, "
                "https://github.com/chakki-works/seqeval, 2026년 11월.",
-    "efron": "Bradley Efron, Robert J. Tibshirani, *An Introduction to the Bootstrap*, Chapman & Hall, New York, 1993.",
+    "efron": "Bradley Efron, Robert J. Tibshirani, *An Introduction to the Bootstrap*, 436 pp., Chapman & Hall, New York, 1993.",
     "yeom": "Samuel Yeom, Irene Giacomelli, Matt Fredrikson, Somesh Jha, Privacy Risk in Machine Learning: Analyzing the Connection to "
             "Overfitting, *IEEE Computer Security Foundations Symposium*, pp. 268-282, 2018.",
-    "carlini19": "Nicholas Carlini, Chang Liu, Úlfar Erlingsson 외 2명, The Secret Sharer: Evaluating and Testing Unintended "
+    "carlini19": "Nicholas Carlini, Chang Liu, Úlfar Erlingsson, Jernej Kos, Dawn Song, The Secret Sharer: Evaluating and Testing Unintended "
                  "Memorization in Neural Networks, *USENIX Security Symposium*, pp. 267-284, 2019.",
     "kakao": "didi0di, Kakao_ChatData, Hugging Face, 2024, https://huggingface.co/datasets/didi0di/Kakao_ChatData, 2026년 11월.",
     "schift": "schift-io, korean-pii-benchmark-v3, Hugging Face, 2026, https://huggingface.co/datasets/schift-io/korean-pii-benchmark-v3, 2026년 11월.",
@@ -251,20 +251,20 @@ REFD = {
     "nikl": "국립국어원, 모두의 말뭉치: 개체명 분석 말뭉치 2020 (버전 2.1), 국립국어원, https://kli.korean.go.kr, 2026년 11월.",
     "songys": "Youngsook Song, Chatbot_data_for_Korean v1.0, GitHub, 2018, https://github.com/songys/Chatbot_data, 2026년 11월.",
     "smilegate": "Seonghyun Kim, SmileStyle: Parallel Style-variant Corpus for Korean Multi-turn Chat Text Dataset, GitHub, 2022, https://github.com/smilegate-ai/korean_smile_style_dataset, 2026년 11월.",
-    "qwen": "An Yang 외 40명(Qwen Team), Qwen2.5 Technical Report, arXiv:2412.15115, 2024.",
-    "polyglot": "Hyunwoong Ko, Kichang Yang, Minho Ryu 외 5명, A Technical Report "
+    "qwen": "An Yang, Baosong Yang, Beichen Zhang, Binyuan Hui, Bo Zheng, Bowen Yu, Chengyuan Li, Dayiheng Liu, Fei Huang, Haoran Wei, Huan Lin, Jian Yang, Jianhong Tu, Jianwei Zhang, Jianxin Yang, Jiaxi Yang, Jingren Zhou, Junyang Lin, Kai Dang, Keming Lu, Keqin Bao, Kexin Yang, Le Yu, Mei Li, Mingfeng Xue, Pei Zhang, Qin Zhu, Rui Men, Runji Lin, Tianhao Li, Tingyu Xia, Xingzhang Ren, Xuancheng Ren, Yang Fan, Yang Su, Yichang Zhang, Yu Wan, Yuqiong Liu, Zeyu Cui, Zhenru Zhang, Zihan Qiu, Qwen2.5 Technical Report, arXiv:2412.15115, 2024.",
+    "polyglot": "Hyunwoong Ko, Kichang Yang, Minho Ryu, Taekyoon Choi, Seungmu Yang, Jiwung Hyun, Sungho Park, A Technical Report "
                 "for Polyglot-Ko: Open-Source Large-Scale Korean Language Models, arXiv:2306.02254, 2023.",
-    "lora": "Edward J. Hu, Yelong Shen, Phillip Wallis 외 5명, LoRA: Low-Rank "
+    "lora": "Edward J. Hu, Yelong Shen, Phillip Wallis, Zeyuan Allen-Zhu, Yuanzhi Li, Shean Wang, Lu Wang, Weizhu Chen, LoRA: Low-Rank "
             "Adaptation of Large Language Models, *ICLR*, 2022.",
     "welch": "B. L. Welch, The Generalization of 'Student's' Problem when Several Different Population Variances are Involved, "
              "*Biometrika*, 34, 1-2, pp. 28-35, 1947.",
-    "kdpii": "Li Fei, Yejee Kang, Seoyoon Park 외 3명, KDPII: A New Korean Dialogic Dataset for the Deidentification of "
+    "kdpii": "Li Fei, Yejee Kang, Seoyoon Park, Yeonji Jang, Jongkyu Lee, Hansaem Kim, KDPII: A New Korean Dialogic Dataset for the Deidentification of "
              "Personally Identifiable Information, *IEEE Access*, 12, pp. 135626-135641, 2024.",
-    "lukas": "Nils Lukas, Ahmed Salem, Robert Sim 외 3명, Analyzing Leakage of Personally Identifiable "
+    "lukas": "Nils Lukas, Ahmed Salem, Robert Sim, Shruti Tople, Lukas Wutschitz, Santiago Zanella-Béguelin, Analyzing Leakage of Personally Identifiable "
              "Information in Language Models, *IEEE Symposium on Security and Privacy*, pp. 346-363, 2023.",
-    "carlini23": "Nicholas Carlini, Daphne Ippolito 외 4명, Quantifying Memorization Across Neural Language Models, *ICLR*, 2023.",
+    "carlini23": "Nicholas Carlini, Daphne Ippolito, Matthew Jagielski, Katherine Lee, Florian Tramèr, Chiyuan Zhang, Quantifying Memorization Across Neural Language Models, *ICLR*, 2023.",
     "yermilov": "Oleksandr Yermilov, Vipul Raheja, Artem Chernodub, Privacy- and Utility-Preserving NLP with Anonymized Data: A Case Study of Pseudonymization, *TrustNLP Workshop*, pp. 232-241, 2023.",
-    "pilan": "Ildikó Pilán, Pierre Lison, Lilja Øvrelid 외 3명, The Text Anonymization Benchmark (TAB): A Dedicated Corpus and Evaluation Framework for Text Anonymization, *Computational Linguistics*, 48(4), pp. 1053-1101, 2022.",
+    "pilan": "Ildikó Pilán, Pierre Lison, Lilja Øvrelid, Anthi Papadopoulou, David Sánchez, Montserrat Batet, The Text Anonymization Benchmark (TAB): A Dedicated Corpus and Evaluation Framework for Text Anonymization, *Computational Linguistics*, 48, 4, pp. 1053-1101, 2022.",
     "aihub": "한국지능정보사회진흥원, 한국어 SNS, AI Hub, 2020, https://www.aihub.or.kr, 2026년 11월.",
 }
 
