@@ -48,7 +48,16 @@ def runs(text, sz=20, bold=False, font=SERIF):
             sp, t = True, tok[1:-1]
         elif tok.startswith("*") and tok.endswith("*") and len(tok) > 2:
             it, t = True, tok[1:-1]
-        out.append(f'<w:r>{rpr(sz, b, it, sp, font, hl, sub=sb)}<w:t xml:space="preserve">{escape(t)}</w:t></w:r>')
+        r = rpr(sz, b, it, sp, font, hl, sub=sb)
+        for seg in re.split(r"([\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F]+)", t):
+            if not seg:
+                continue
+            rr = r
+            if font == SERIF and re.match(r"[\u00C0-\u024F]", seg):
+                # 바탕 대체 글꼴(나눔명조)에 악센트 라틴 글리프가 없어 굵은 대체 글꼴이 섞이므로 이 글자만 Times New Roman
+                rr = (r.replace(f'w:ascii="{SERIF}"', 'w:ascii="Times New Roman"')
+                       .replace(f'w:hAnsi="{SERIF}"', 'w:hAnsi="Times New Roman"').replace(' w:hint="eastAsia"', ''))
+            out.append(f'<w:r>{rr}<w:t xml:space="preserve">{escape(seg)}</w:t></w:r>')
     return "".join(out)
 
 
