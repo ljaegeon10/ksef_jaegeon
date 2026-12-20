@@ -248,7 +248,7 @@ REFD = {
     "kakao": "didi0di, Kakao_ChatData, Hugging Face, 2024, https://huggingface.co/datasets/didi0di/Kakao_ChatData, 2026년 11월.",
     "schift": "schift-io, korean-pii-benchmark-v3, Hugging Face, 2026, https://huggingface.co/datasets/schift-io/korean-pii-benchmark-v3, 2026년 11월.",
     "townboy": "townboy, Korean Synthetic PII Dataset, Hugging Face, 2026, https://huggingface.co/datasets/townboy/korean-pii-dataset, 2026년 11월.",
-    "nikl": "국립국어원, 모두의 말뭉치: 개체명 분석 말뭉치 2020 (버전 2.1), 국립국어원, https://kli.korean.go.kr, 2026년 11월.",
+    "nikl": "국립국어원, 모두의 말뭉치: 개체명 분석 말뭉치 2020 (버전 2.1), 국립국어원, 2020, https://kli.korean.go.kr, 2026년 11월.",
     "songys": "Youngsook Song, Chatbot_data_for_Korean v1.0, GitHub, 2018, https://github.com/songys/Chatbot_data, 2026년 11월.",
     "smilegate": "Seonghyun Kim, SmileStyle: Parallel Style-variant Corpus for Korean Multi-turn Chat Text Dataset, GitHub, 2022, https://github.com/smilegate-ai/korean_smile_style_dataset, 2026년 11월.",
     "qwen": "An Yang, Baosong Yang, Beichen Zhang, Binyuan Hui, Bo Zheng, Bowen Yu, Chengyuan Li, Dayiheng Liu, Fei Huang, Haoran Wei, Huan Lin, Jian Yang, Jianhong Tu, Jianwei Zhang, Jianxin Yang, Jiaxi Yang, Jingren Zhou, Junyang Lin, Kai Dang, Keming Lu, Keqin Bao, Kexin Yang, Le Yu, Mei Li, Mingfeng Xue, Pei Zhang, Qin Zhu, Rui Men, Runji Lin, Tianhao Li, Tingyu Xia, Xingzhang Ren, Xuancheng Ren, Yang Fan, Yang Su, Yichang Zhang, Yu Wan, Yuqiong Liu, Zeyu Cui, Zhenru Zhang, Zihan Qiu, Qwen2.5 Technical Report, arXiv:2412.15115, 2024.",
