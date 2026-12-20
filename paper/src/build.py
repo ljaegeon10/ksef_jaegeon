@@ -102,6 +102,8 @@ new_head = "".join(new_head)
 # 요약·Abstract 는 양쪽 정렬
 new_head = new_head.replace('<w:textAlignment w:val="baseline"/><w:rPr><w:rFonts w:ascii="명조"',
                             '<w:jc w:val="both"/><w:textAlignment w:val="baseline"/><w:rPr><w:rFonts w:ascii="명조"')
+new_head = new_head.replace('<w:textAlignment w:val="baseline"/><w:rPr><w:rFonts w:ascii="Asia신명조"',
+                            '<w:jc w:val="both"/><w:textAlignment w:val="baseline"/><w:rPr><w:rFonts w:ascii="Asia신명조"')
 
 # ---------- 2. 본문 ----------
 body = []
