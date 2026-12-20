@@ -42,6 +42,9 @@ pres.defineSlideMaster({
 // ---------- 도우미 ----------
 let n = 0;
 function T(s, text, o) {
+  // 나눔 글꼴에 없는 빼기 기호(U+2212)는 Arial로
+  if (typeof text === "string" && text.includes("\u2212"))
+    text = text.split(/(\u2212)/).filter(Boolean).map(t => t === "\u2212" ? tx(t, { fontFace: "Arial" }) : tx(t));
   s.addText(text, Object.assign({ fontFace: F, isTextBox: true, margin: 0, color: C.text1, fontSize: 16, valign: "top" }, o));
 }
 const tx = (t, o) => ({ text: t, options: o || {} });
@@ -457,5 +460,19 @@ function table(s, rows, o) {
 (async () => {
   await pres.writeFile({ fileName: OUT });
   await applyTheme(OUT, THEME);
+  // 차트와 테마에 한글(동아시아) 글꼴 지정: 비어 있으면 뷰어 기본 글꼴로 바뀜
+  const JSZip = require("/opt/node22/lib/node_modules/pptxgenjs/node_modules/jszip");
+  const fs = require("fs"), zip = await JSZip.loadAsync(fs.readFileSync(OUT));
+  for (const f of Object.keys(zip.files)) {
+    if (/^ppt\/charts\/chart\d+\.xml$/.test(f)) {
+      const x = await zip.file(f).async("string");
+      zip.file(f, x.replace(/<a:latin typeface="([^"]+)"\/>(?!<a:ea)/g, '<a:latin typeface="$1"/><a:ea typeface="$1"/>'), { createFolders: false });
+    } else if (/^ppt\/theme\/theme\d+\.xml$/.test(f)) {
+      const x = await zip.file(f).async("string");
+      zip.file(f, x.replace(/(<a:majorFont>\s*<a:latin typeface="[^"]*"\/>\s*)<a:ea typeface=""\/>/, `$1<a:ea typeface="${FH}"/>`)
+                   .replace(/(<a:minorFont>\s*<a:latin typeface="[^"]*"\/>\s*)<a:ea typeface=""\/>/, `$1<a:ea typeface="${F}"/>`), { createFolders: false });
+    }
+  }
+  fs.writeFileSync(OUT, await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" }));
   console.log("written", OUT, "slides with notes:", n);
 })();

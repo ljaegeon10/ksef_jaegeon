@@ -63,14 +63,17 @@ def runs(text, sz=20, bold=False, font=SERIF):
         elif tok.startswith("*") and tok.endswith("*") and len(tok) > 2:
             it, t = True, tok[1:-1]
         r = rpr(sz, b, it, sp, font, hl, sub=sb)
-        for seg in re.split(r"([\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F]+)", t):
+        for seg in re.split(r"([\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F\u2212]+)", t):
             if not seg:
                 continue
             rr = r
-            if font == SERIF and re.match(r"[\u00C0-\u024F]", seg):
-                # 바탕 대체 글꼴(나눔명조)에 악센트 라틴 글리프가 없어 굵은 대체 글꼴이 섞이므로 이 글자만 Times New Roman
-                rr = (r.replace(f'w:ascii="{SERIF}"', 'w:ascii="Times New Roman"')
-                       .replace(f'w:hAnsi="{SERIF}"', 'w:hAnsi="Times New Roman"').replace(' w:hint="eastAsia"', ''))
+            if font in (SERIF, SANS) and re.match(r"[\u00C0-\u024F\u2212]", seg):
+                # 대체 글꼴(나눔명조·나눔고딕)에 악센트 라틴 글자와 빼기 기호(−)가 없어 다른 글꼴(Unifont 등)이 섞이므로
+                # 이 글자만 같은 계열의 Times New Roman(명조) / Arial(돋움)로 찍는다
+                alt = "Times New Roman" if font == SERIF else "Arial"
+                rr = (r.replace(f'w:ascii="{font}"', f'w:ascii="{alt}"')
+                       .replace(f'w:hAnsi="{font}"', f'w:hAnsi="{alt}"').replace(f'w:eastAsia="{font}"', f'w:eastAsia="{alt}"')
+                       .replace(' w:hint="eastAsia"', ''))
             out.append(f'<w:r>{rr}<w:t xml:space="preserve">{escape(seg)}</w:t></w:r>')
     return "".join(out)
 
