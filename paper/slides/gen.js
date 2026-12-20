@@ -302,7 +302,7 @@ function table(s, rows, o) {
   const s = slide("Ⅲ. 연구 결과", "언어 모델 학습 검증: 유출과 성능");
   const Lb = ["Qwen2.5-0.5B", "Polyglot-Ko-1.3B", "Qwen2.5-1.5B"];
   T(s, "(a) 개인정보 추출률 (%, 정확 일치)", { x: 0.6, y: 1.5, w: 6, h: 0.35, fontSize: 15, bold: true });
-  const La = Lb.concat(["놓친 인명 27곳"]);
+  const La = Lb.concat(["놓친 인명 27곳 (0.5B)"]);
   s.addChart(pres.charts.BAR, [{ name: "원본 (A)", labels: La, values: [28.8, 41.2, 43.7, 18.5] },
                                 { name: "마스킹 (B)", labels: La, values: [0, 0, 0, 18.5] },
                                 { name: "가명 치환 (C)", labels: La, values: [0, 0, 0, 18.5] }],
@@ -316,7 +316,7 @@ function table(s, rows, o) {
       chartColors: [K.accent3, K.accent4], valAxisMinVal: 0, valAxisMaxVal: 4, valAxisMajorUnit: 1, valGridLine: grid(),
       showValue: true, dataLabelFormatCode: "0.0", dataLabelPosition: "outEnd", showLegend: true, legendPos: "b", objectName: "ppl chart" }));
   T(s, "원본 29~44% → 바꾼 값 0%", { x: 0.6, y: 5.35, w: 6.0, h: 0.45, fontSize: 21, bold: true, valign: "middle" });
-  T(s, [tx("단, 놓친 인명 27곳은 A·B·C 모두 접두 일치 72.8~76.5% 출력", { bold: true }), tx(" (0.5B, 3B는 최대 100%) → 남은 유출은 놓친 인명에서만 나옴", { color: K.dk2 })], { x: 0.6, y: 5.82, w: 12.13, h: 0.38, fontSize: 15, valign: "middle" });
+  T(s, [tx("단, 놓친 인명 27곳은 A·B·C 모두 정확 18.5%(5곳)·접두 72.8~76.5%", { bold: true }), tx(" → 남은 유출은 놓친 인명에서만", { color: K.dk2 })], { x: 0.6, y: 5.82, w: 12.13, h: 0.38, fontSize: 15, valign: "middle" });
   T(s, [tx("가명 치환 +0.2~0.7%", { bold: true }), tx("  (원본 문서 기준 +1.9~2.0%)", { fontSize: 15, color: K.dk2 })], { x: 6.9, y: 5.35, w: 5.83, h: 0.45, fontSize: 21, valign: "middle" });
   note(s, "원본(A), 마스킹(B), 가명 치환(C) 데이터로 소형 언어 모델(sLLM, 0.5B~1.5B) 3종을 각각 학습 (시드 3개의 평균, 놓친 인명은 0.5B의 A 시드 1개·B·C 시드 3개). 추출률은 20에폭, PPL은 3에폭에서 탐지 구간을 제외하고 계산. 원본 모델이 출력한 개인정보는 대부분 삽입한 가상 연락처 (인명은 정확 6%, 접두 59%)", 6.3, { h: 0.62 });
 }

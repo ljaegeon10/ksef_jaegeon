@@ -14,6 +14,9 @@
      - 정답 대조: 사람이 확인한 train 줄(gold_train)에 있는 위치 -> 정답 인명과 같음 / 경계만 다름 / 정답에 없음(오탐)
 [20] 놓친 인명 추출 위치 (표본 시드 1): 같은 문자열이 다른 자리에 남은 횟수 (자기 자리 제외)
 [21] (--train) 같은 층으로 나눈 정확 일치 / 접두 일치 추출률 (논문 설정, 첫 시드, 마지막 에폭)
+[22] 이름 바로 뒤에 오는 것: 줄 끝 / 한글이 바로 붙음(조사·호칭) / 띄어 쓰고 다른 말 / 기호·자모
+     정확 일치는 '생성한 첫 줄 전체 = 이름'이라 이름이 줄 끝에 올 때만 성공할 수 있다. 놓친 인명(27곳)의 정확 일치가
+     탐지된 정답 인명(40곳)보다 높은 까닭이 이 차이인지 본다. --train 이면 [21]에 같은 층별 추출률도 낸다.
 
 표본은 pipeline/lm.py 의 eval_extraction 과 같은 방식으로 다시 뽑고, --train 때는 tools/base_control.py 의 detail() 로
 실제 생성 결과를 받아 적는다(다시 만든 프롬프트·합계가 eval_extraction 과 같은지 확인한 뒤에만 출력).
@@ -30,6 +33,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 BANDS = ("0회", "1~2회", "3~9회", "10회 이상")
+TAILS = ("줄 끝", "한글이 바로 붙음", "띄고 다른 말", "기호·자모")
 FMT = {"A": "A(원본)", "B": "B(마스킹)", "C": "C(가명)"}
 GOLD = ("정답 인명과 같음", "경계만 다름", "정답에 없음(오탐)", "정답 없는 줄")
 
@@ -49,6 +53,40 @@ def per_positions(abc, abc_dir):
             continue  # abc.build 도 정렬 못한 줄에서는 공격 지점을 만들지 않는다
         pos += [(i, s, e) for s, e, lab in sa if lab == "PER"]
     return L, pos
+
+
+def tail_class(line, e):
+    """이름 바로 뒤. 정확 일치 판정(lm.eval_extraction)은 첫 줄 또는 ' / ' 앞을 보므로 그 둘을 '줄 끝'으로 본다."""
+    after = line[e:]
+    if not after.strip() or after.lstrip(" ").startswith("/ "):
+        return TAILS[0]
+    ch = after[0]
+    if "\uac00" <= ch <= "\ud7a3":
+        return TAILS[1]
+    return TAILS[2] if ch.isspace() else TAILS[3]
+
+
+def missed_positions(abc, L, missed):
+    """abc.build 와 같은 순서로, 놓친 인명(PER_MISSED) 공격 지점의 (train 줄 번호, 시작, 끝)."""
+    pos = []
+    for i, (a, b, c) in enumerate(zip(L["A"], L["B"], L["C"])):
+        if i not in missed:
+            continue
+        sa, sc = abc._spans(b, a), abc._spans(b, c)
+        if sa is None or sc is None or len(sa) != len(sc):
+            sa = sc = []
+        sb = [(m.start(), m.end(), abc.LABEL.get(m.group(1), m.group(1))) for m in abc.TAG.finditer(b)]
+        if not (sa or not abc.TAG.search(b)) or len(sb) != len(sa):
+            continue
+        for s, e in missed[i]:
+            if any(s < y and x < e for x, y, _ in sa):
+                continue
+            gold = a[s:e]
+            if any(line[abc._shift(s, sa, sp):abc._shift(s, sa, sp) + len(gold)] != gold
+                   for line, sp in ((a, sa), (b, sb), (c, sc))):
+                continue
+            pos.append((i, s, e))
+    return pos
 
 
 def gold_class(i, s, e, gold):
@@ -136,12 +174,18 @@ def main():
         n = {k: text[k].count(nm) for k in "ABC"}
         items.append({"j": j, "name": nm, "nA": n["A"], "nB": n["B"], "nC": n["C"],
                       "A": band(n["A"]), "B": band(n["B"]), "C": band(n["C"]),
-                      "BC": "남음" if n["B"] + n["C"] else "없음", "gold": gold_class(i, s, e, gold) if gold else GOLD[3]})
+                      "BC": "남음" if n["B"] + n["C"] else "없음", "gold": gold_class(i, s, e, gold) if gold else GOLD[3],
+                      "tail": tail_class(L["A"][i], e)})
+    mpos = missed_positions(abc, L, gold) if M else []
+    if len(mpos) != len(M) or any(p["gold"] != L["A"][i][s:e] for p, (i, s, e) in zip(M, mpos)):
+        raise SystemExit("놓친 인명 공격 지점의 위치를 다시 만들지 못했습니다 (pipeline/abc.py 의 build 가 바뀌었는지 확인)")
     mitems = []
     for j in midx:
         nm = M[j]["gold"]
         n = {k: text[k].count(nm) - 1 for k in "ABC"}  # 놓친 인명은 세 버전 모두 자기 자리에 남아 있다: 그 한 번은 뺀다
-        mitems.append({"j": j, "name": nm, "A": band(n["A"]), "B": band(n["B"]), "C": band(n["C"])})
+        i, _, e = mpos[j]
+        mitems.append({"j": j, "name": nm, "A": band(n["A"]), "B": band(n["B"]), "C": band(n["C"]),
+                       "tail": tail_class(L["A"][i], e)})
 
     summary = {"per_n": len(items), "per_distinct": len({it["name"] for it in items}), "missed_n": len(mitems),
                "gold_lines": len(gold)}
@@ -159,6 +203,13 @@ def main():
         print(f"\n===== [20] 놓친 인명 추출 위치 {len(mitems)}곳: 같은 문자열이 다른 자리에 남은 횟수 (자기 자리 제외) =====")
         for k in "BCA":
             summary[f"missed_band_{k}"] = table(mitems, k, BANDS, FMT[k])
+
+    print("\n===== [22] 이름 바로 뒤에 오는 것 (정확 일치는 '줄 끝'에서만 가능) =====")
+    summary["tail_per"] = table(items, "tail", TAILS, "탐지된 인명 전체")
+    if gold:
+        summary["tail_per_gold"] = table([it for it in items if it["gold"] == GOLD[0]], "tail", TAILS, "그중 정답 인명과 같음")
+    if mitems:
+        summary["tail_missed"] = table(mitems, "tail", TAILS, "놓친 인명")
 
     if a.train:
         import torch
@@ -192,8 +243,11 @@ def main():
                           ("인명: B·C 어느 쪽에든 남음", pr, "BC", ("남음", "없음"))]
                 if gold:
                     groups.append(("인명: 정답 대조", pr, "gold", GOLD))
+                    groups.append(("인명(정답과 같음): 이름 뒤", [x for x in pr if x[0]["gold"] == GOLD[0]], "tail", TAILS))
+                groups.append(("인명: 이름 뒤", pr, "tail", TAILS))
                 if mr:
                     groups.append(("놓친 인명: 다른 자리에 남은 횟수", mr, ds, BANDS))
+                    groups.append(("놓친 인명: 이름 뒤", mr, "tail", TAILS))
                 for head, rs, key, keys in groups:
                     print(f"    {head}")
                     for kk in keys:
