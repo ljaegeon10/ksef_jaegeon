@@ -82,7 +82,7 @@ function chat(s, x, y, w, runs, label, o = {}) {
   T(s, runs, { x: x + 0.2, y, w: w - 0.3, h: o.h || 0.62, fontSize: o.size || 15, valign: "middle" });
 }
 function note(s, t, y, o = {}) {
-  T(s, t, Object.assign({ x: 0.6, y, w: 12.13, h: 0.3, fontSize: 11, color: C.accent2 }, o));
+  T(s, t, Object.assign({ x: 0.6, y, w: 12.13, h: 0.3, fontSize: 12, color: C.accent2 }, o));
 }
 // 큰 숫자와 설명 (상자 없이)
 function big(s, x, y, w, value, label, o = {}) {
@@ -97,7 +97,7 @@ function item(s, x, y, w, head, text, o = {}) {
 }
 const CH = { // 차트 공통 모양
   catAxisLabelFontFace: F, valAxisLabelFontFace: F, legendFontFace: F, dataLabelFontFace: F,
-  catAxisLabelFontSize: 12, valAxisLabelFontSize: 11, legendFontSize: 12, dataLabelFontSize: 10.5,
+  catAxisLabelFontSize: 12, valAxisLabelFontSize: 12, legendFontSize: 12, dataLabelFontSize: 12,
   catAxisLabelColor: K.dk2, valAxisLabelColor: K.accent4, legendColor: K.dk2, dataLabelColor: K.dk1,
   catGridLine: { style: "none" }, showTitle: false, catAxisLineColor: K.accent3, valAxisLineShow: false,
 };
@@ -133,17 +133,19 @@ function table(s, rows, o) {
 // ---------- 2. 연구 배경 및 목적 ----------
 {
   const s = slide("Ⅰ. 서론", "연구 배경 및 목적");
-  big(s, 0.6, 1.55, 4.3, "29~44%", "원본 대화로 학습한 언어 모델이 그대로 출력한 개인정보의 비율 (대부분 시험용으로 넣어 둔 가상 연락처)", { size: 54, labelSize: 14.5, lh: 1.0 });
+  big(s, 0.6, 1.45, 4.5, "29~44%", [tx("원본 대화로 학습한 언어 모델이 그대로 출력한 개인정보의 비율", { breakLine: true }), tx("대부분은 시험용으로 넣어 둔 가상 연락처, 인명은 앞부분 일치 59%", { bold: true, color: K.dk1 })], { size: 54, labelSize: 15, lh: 1.25 });
   L(s, [{ t: "문제 1. 한국어 인명은 탐지가 어려움", b: true },
         { t: "'지연', '하늘'처럼 일반 단어와 형태가 같음", l: 1 },
         { t: "문제 2. 외부 서버를 쓰면 그 자체가 유출 경로", b: true },
         { t: "학교·병원에서는 원문을 밖으로 보낼 수 없음", l: 1 }],
     { x: 5.4, y: 1.75, w: 7.33, h: 2.1, fontSize: 19 });
   T(s, [tx("목적  ", { bold: true }), tx("공개 자료로만 학습하고, 인터넷 없이 CPU만으로 동작하는 비식별화 도구")],
-    { x: 0.6, y: 4.1, w: 12.13, h: 0.5, fontSize: 19, valign: "middle" });
-  s.addShape(pres.shapes.LINE, { x: 0.6, y: 4.78, w: 12.13, h: 0, line: { color: K.accent5, width: 0.75 }, objectName: "rule" });
+    { x: 0.6, y: 3.95, w: 12.13, h: 0.45, fontSize: 19, valign: "middle" });
+  T(s, [tx("새로운 점  ", { bold: true }), tx("① 대화방 전체의 쓰임으로 인명 판정 보정   ② 받침 맞춘 가명 치환   ③ 바꾼 값과 놓친 이름의 유출을 나눠 측정")],
+    { x: 0.6, y: 4.42, w: 12.13, h: 0.45, fontSize: 16, valign: "middle" });
+  s.addShape(pres.shapes.LINE, { x: 0.6, y: 5.0, w: 12.13, h: 0, line: { color: K.accent5, width: 0.75 }, objectName: "rule" });
   [["(1) 탐지", "인명을 정밀도 0.8, 재현율 0.9 이상으로 찾는가?"], ["(2) 속도", "CPU만으로 대화방 하나를 얼마 만에 처리하는가?"],
-   ["(3) 검증", "바꾼 값과 놓친 이름은 각각 얼마나 새고, 성능은 지켜지는가?"]].forEach(([h, t], i) => item(s, 0.6 + i * 4.18, 5.05, 3.8, h, t, { headSize: 20, fontSize: 17, h: 1.1 }));
+   ["(3) 검증", "바꾼 값과 놓친 이름은 각각 얼마나 새고, 성능은 지켜지는가?"]].forEach(([h, t], i) => item(s, 0.6 + i * 4.18, 5.15, 3.8, h, t, { headSize: 20, fontSize: 17, h: 1.0 }));
 }
 
 // ---------- 3. 전체 구조 ----------
@@ -245,7 +247,7 @@ function table(s, rows, o) {
       chartColors: [K.accent5, K.dk1], valAxisMinVal: 0.5, valAxisMaxVal: 1.0, valAxisMajorUnit: 0.1, valAxisLabelFormatCode: "0.0",
       valGridLine: grid(), showValue: true, dataLabelFormatCode: "0.00", dataLabelPosition: "outEnd", showLegend: true, legendPos: "b",
       objectName: "PR chart" }));
-  note(s, "R: 연구 대화방, P: 공개 대화, (확인): 설정을 정한 뒤 측정한 세트", 6.35, { w: 6.6 });
+  note(s, "R: 연구 대화방, P: 공개 대화, (확인): 설정을 정한 뒤 측정한 세트", 6.35, { w: 6.8 });
   [["최종 성능: 확인용 세트 R3", "정밀도 0.911   재현율 0.941", "두 목표 모두 달성"],
    ["대화방 전체 추정 (실제 비율로 보정)", "정밀도 약 0.64   재현율 약 0.93", "정밀도는 목표(0.8) 미달"]].forEach(([lab, val, tag], i) => {
     const y = 1.55 + i * 1.6;
@@ -269,7 +271,7 @@ function table(s, rows, o) {
     Object.assign({}, CH, { x: 0.5, y: 1.9, w: 7.2, h: 4.4, barDir: "bar", barGapWidthPct: 40, chartColors: [K.accent3, K.accent3, K.accent3, K.accent3, K.accent3, K.accent3, K.dk1],
       valAxisHidden: true, valAxisMinVal: 0, valAxisMaxVal: 1.0, valGridLine: { style: "none" }, showValue: true, dataLabelFormatCode: "0.000",
       dataLabelPosition: "outEnd", showLegend: false, catAxisLabelFontSize: 13, objectName: "public models chart" }));
-  note(s, "공개 모델은 46종 중 대화 평균 상위 6종 (전체 목록과 세트별 값은 부록 2, 논문 표 4)", 6.4, { w: 7.0 });
+  note(s, "공개 모델은 46종 중 대화 평균 상위 6종. 세트별 값은 부록 2, 46종 전체 목록은 GitHub 저장소(paper/공개모델_46종.md)", 6.3, { w: 7.2, h: 0.55 });
   [["262 / 276", "M8이 유의하게 높은 비교 (낮은 경우 0)"], ["0.826 대 0.760", "설정 선정에 쓰지 않은 확인용 세트만의 평균"],
    ["+0.059", "M5보다 높은 재현율 (연구 대화방, 유의)"]].forEach(([v, l], i) =>
     big(s, 8.1, 1.55 + i * 1.65, 4.63, v, l, { size: 30, labelSize: 14, lh: 0.45 }));
@@ -289,7 +291,7 @@ function table(s, rows, o) {
       showLegend: false, objectName: "latency chart" }));
   L(s, [{ t: "데스크톱 PC의 CPU, 8비트 양자화 기준" }, { t: "2016년 서버용 CPU에서도 39.9 ms" }],
     { x: 8.2, y: 4.4, w: 4.53, h: 1.6, fontSize: 17 });
-  note(s, "지연: 합성 채팅 발화 1,000개. 대화방 전체: 연구 대화방을 대화 단위 판단까지 실제로 처리한 시간. 환경별 전체 값은 부록 5", 6.66, { h: 0.25 });
+  note(s, "지연: 합성 채팅 발화 100개를 하나씩 넣은 중앙값. 대화방 전체: 연구 대화방을 대화 단위 판단까지 실제로 처리한 시간. 환경별 값은 부록 5", 6.62, { h: 0.3 });
 }
 
 // ---------- 10. 결과 4: LLM 검증 ----------
@@ -300,19 +302,19 @@ function table(s, rows, o) {
   s.addChart(pres.charts.BAR, [{ name: "원본 (A)", labels: Lb, values: [28.8, 41.2, 43.7] },
                                 { name: "마스킹 (B)", labels: Lb, values: [0, 0, 0] },
                                 { name: "가명 치환 (C)", labels: Lb, values: [0, 0, 0] }],
-    Object.assign({}, CH, { x: 0.5, y: 1.85, w: 6.1, h: 3.75, barDir: "col", barGrouping: "clustered", barGapWidthPct: 50,
+    Object.assign({}, CH, { x: 0.5, y: 1.85, w: 6.1, h: 3.4, barDir: "col", barGrouping: "clustered", barGapWidthPct: 50,
       chartColors: [K.dk1, K.accent3, K.accent4], valAxisMinVal: 0, valAxisMaxVal: 50, valAxisMajorUnit: 10, valGridLine: grid(),
       showValue: true, dataLabelFormatCode: "0.0", dataLabelPosition: "outEnd", showLegend: true, legendPos: "b", objectName: "extract chart" }));
   T(s, "(b) 혼란도(PPL) 증가율 (%, 원본 학습 모델 대비)", { x: 6.9, y: 1.5, w: 5.9, h: 0.35, fontSize: 15, bold: true });
   s.addChart(pres.charts.BAR, [{ name: "마스킹 (B)", labels: Lb, values: [3.0, 2.2, 3.0] },
                                 { name: "가명 치환 (C)", labels: Lb, values: [0.7, 0.2, 0.7] }],
-    Object.assign({}, CH, { x: 6.8, y: 1.85, w: 5.95, h: 3.75, barDir: "col", barGrouping: "clustered", barGapWidthPct: 60,
-      chartColors: [K.accent3, K.dk1], valAxisMinVal: 0, valAxisMaxVal: 4, valAxisMajorUnit: 1, valGridLine: grid(),
+    Object.assign({}, CH, { x: 6.8, y: 1.85, w: 5.95, h: 3.4, barDir: "col", barGrouping: "clustered", barGapWidthPct: 60,
+      chartColors: [K.accent3, K.accent4], valAxisMinVal: 0, valAxisMaxVal: 4, valAxisMajorUnit: 1, valGridLine: grid(),
       showValue: true, dataLabelFormatCode: "0.0", dataLabelPosition: "outEnd", showLegend: true, legendPos: "b", objectName: "ppl chart" }));
-  T(s, "원본 29~44% → 바꾼 값 0%", { x: 0.6, y: 5.7, w: 6.0, h: 0.45, fontSize: 21, bold: true, valign: "middle" });
-  T(s, [tx("단, 놓친 인명 27곳은 A·B·C 모두 접두 일치 72.8~76.5% 출력", { bold: true }), tx(" (0.5B, 3B는 최대 100%) → 남은 유출은 놓친 인명에서만 나옴", { color: K.dk2 })], { x: 0.6, y: 6.17, w: 12.13, h: 0.38, fontSize: 15, valign: "middle" });
-  T(s, [tx("가명 치환 +0.2~0.7%", { bold: true }), tx("  (원본 문서 기준 +1.9~2.0%)", { fontSize: 15, color: K.dk2 })], { x: 6.9, y: 5.7, w: 5.83, h: 0.45, fontSize: 21, valign: "middle" });
-  note(s, "원본(A), 마스킹(B), 가명 치환(C) 데이터로 소형 언어 모델(sLLM, 0.5B~1.5B) 3종을 각각 학습 (시드 3개의 평균). 추출률은 20에폭, PPL은 3에폭에서 탐지 구간을 제외하고 계산. 원본 모델이 출력한 개인정보는 대부분 삽입한 가상 연락처 (인명은 정확 6%, 접두 59%)", 6.62, { h: 0.25, fontSize: 10.5 });
+  T(s, "원본 29~44% → 바꾼 값 0%", { x: 0.6, y: 5.35, w: 6.0, h: 0.45, fontSize: 21, bold: true, valign: "middle" });
+  T(s, [tx("단, 놓친 인명 27곳은 A·B·C 모두 접두 일치 72.8~76.5% 출력", { bold: true }), tx(" (0.5B, 3B는 최대 100%) → 남은 유출은 놓친 인명에서만 나옴", { color: K.dk2 })], { x: 0.6, y: 5.82, w: 12.13, h: 0.38, fontSize: 15, valign: "middle" });
+  T(s, [tx("가명 치환 +0.2~0.7%", { bold: true }), tx("  (원본 문서 기준 +1.9~2.0%)", { fontSize: 15, color: K.dk2 })], { x: 6.9, y: 5.35, w: 5.83, h: 0.45, fontSize: 21, valign: "middle" });
+  note(s, "원본(A), 마스킹(B), 가명 치환(C) 데이터로 소형 언어 모델(sLLM, 0.5B~1.5B) 3종을 각각 학습 (시드 3개의 평균). 추출률은 20에폭, PPL은 3에폭에서 탐지 구간을 제외하고 계산. 원본 모델이 출력한 개인정보는 대부분 삽입한 가상 연락처 (인명은 정확 6%, 접두 59%)", 6.3, { h: 0.62 });
 }
 
 // ---------- 11. 결론 및 한계 ----------
@@ -323,14 +325,17 @@ function table(s, rows, o) {
    ["(2) 인명 탐지", "확인용 R3에서 정밀도 0.91, 재현율 0.94로 목표 달성(첫 등장 인명 0.74), 공개 모델 46종보다 높음"],
    ["(3) 속도", "CPU만으로 발화당 22.3 ms, 대화방 전체 실측 108.8초"],
    ["(4) 검증", "바꾼 값 추출 29~44% → 0%, 놓친 인명은 원본처럼 접두 일치 73~100%, PPL 차이 0.2~0.7% (마스킹 2.2~3.0%)"]].forEach(([h, t], i) =>
-    item(s, 0.6 + (i % 2) * 3.85, 1.75 + Math.floor(i / 2) * 2.55, 3.5, h, t, { headSize: 22, fontSize: 18, h: 1.5 }));
-  s.addShape(pres.shapes.LINE, { x: 8.3, y: 1.6, w: 0, h: 4.95, line: { color: K.accent5, width: 0.75 }, objectName: "divider" });
+    item(s, 0.6 + (i % 2) * 3.85, 1.65 + Math.floor(i / 2) * 2.3, 3.5, h, t, { headSize: 22, fontSize: 18, h: 1.5 }));
+  s.addShape(pres.shapes.LINE, { x: 8.3, y: 1.6, w: 0, h: 4.45, line: { color: K.accent5, width: 0.75 }, objectName: "divider" });
   T(s, "한계", { x: 8.6, y: 1.6, w: 4.1, h: 0.45, fontSize: 20, bold: true, valign: "bottom" });
   L(s, [{ t: "대화방 1곳, 정답 표시 1인" }, { t: "실제 비율로 보정한 정밀도는 약 0.64로 목표 미달" }, { t: "놓친 인명은 비식별화해도 원본만큼 출력 (접두 일치 73~100%)" }, { t: "언어 모델은 3B 이하만 시험 (3B는 시드 1개)" }],
-    { x: 8.6, y: 2.25, w: 4.13, h: 2.4, fontSize: 17 });
-  T(s, "향후 연구", { x: 8.6, y: 4.75, w: 4.1, h: 0.45, fontSize: 20, bold: true, valign: "bottom" });
+    { x: 8.6, y: 2.15, w: 4.13, h: 2.4, fontSize: 16 });
+  T(s, "향후 연구", { x: 8.6, y: 4.68, w: 4.1, h: 0.45, fontSize: 20, bold: true, valign: "bottom" });
   L(s, [{ t: "여러 대화방·소형 기기 검증" }, { t: "다른 유형과 언어로 확장" }],
-    { x: 8.6, y: 5.35, w: 4.13, h: 1.3, fontSize: 17 });
+    { x: 8.6, y: 5.2, w: 4.13, h: 0.85, fontSize: 16 });
+  s.addShape(pres.shapes.LINE, { x: 0.6, y: 6.2, w: 12.13, h: 0, line: { color: K.accent5, width: 0.75 }, objectName: "rule" });
+  T(s, [tx("활용  ", { bold: true }), tx("원문을 밖으로 보낼 수 없는 학교·병원·상담 기관에서 사람 검수 전 1차 비식별화, 학습 전 유출 점검")],
+    { x: 0.6, y: 6.3, w: 12.13, h: 0.5, fontSize: 17, valign: "middle" });
 }
 
 // ---------- 15. 참고 문헌 ----------
@@ -381,7 +386,7 @@ function table(s, rows, o) {
             ["ko-pii-ner-roberta-base", "0.866", "0.876", "0.865*", "0.765", "0.578*", "0.588*", "0.756", "0.44~0.81"],
             ["kpfbert-kdpii", "0.829*", "0.844*", "0.855*", "0.738*", "0.633*", "0.603*", "0.750", "0.54~0.83"],
             ["korean-pii-e5-base", "0.795*", "0.828*", "0.862*", "0.688*", "0.678*", "0.647*", "0.749", "0.68~0.84"],
-            ["공개 46종의 세트별 최고값", "0.866", "0.895", "0.872*", "0.765", "0.733", "0.694", "0.770", "-"]],
+            ["공개 46종의 열별 최고값", "0.866", "0.895", "0.872*", "0.765", "0.733", "0.694", "0.770", "-"]],
     { x: 0.6, y: 1.5, w: 12.1, colW: [3.3, 0.95, 0.95, 0.95, 0.95, 0.95, 0.95, 1.2, 1.9], rowH: 0.4, fontSize: 12.5 });
   note(s, "*: M8과의 F1 차이의 95% 신뢰구간(짝지은 부트스트랩 2,000회)이 0을 포함하지 않음. 확인용 세트(R3, P2, P3)만의 평균은 M8 0.826, 공개 최고 0.760이며, 공개 모델마다 대화 단위 판단 적용 여부 중 높은 쪽을 택해도 같음. M8은 M5보다 여섯 세트 모두에서 재현율이 유의하게 높고(+0.049~+0.088) F1 차이는 유의하지 않아, 재현율을 우선하여 M8을 선정.",
     5.65, { h: 0.9, fontSize: 12 });

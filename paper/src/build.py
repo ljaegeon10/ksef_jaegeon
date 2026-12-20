@@ -15,6 +15,20 @@ OUT = os.path.join(HERE, os.environ.get("OUTNAME", "paper.docx"))
 shutil.rmtree(WORK, ignore_errors=True)
 zipfile.ZipFile(TPL).extractall(WORK)
 doc_path = os.path.join(WORK, "word", "document.xml")
+# 양식의 쪽번호 표시('- 1 -')를 필드 갱신 뒤에도 유지: 대시를 필드 밖으로 뺀다
+_fp = os.path.join(WORK, "word", "footer1.xml")
+if os.path.exists(_fp):
+    _f = open(_fp, encoding="utf-8").read()
+    _res = ('<w:r w:rsidR="006E6FF1" w:rsidRPr="006E6FF1"><w:rPr><w:noProof/><w:lang w:val="ko-KR"/></w:rPr><w:t>-</w:t></w:r>'
+            '<w:r w:rsidR="006E6FF1"><w:rPr><w:noProof/></w:rPr><w:t xml:space="preserve"> 1 -</w:t></w:r>')
+    if _res in _f:
+        _f = _f.replace(_res, '<w:r><w:rPr><w:noProof/></w:rPr><w:t>1</w:t></w:r>')
+        _f = _f.replace('<w:r><w:fldChar w:fldCharType="begin"/></w:r>',
+                        '<w:r><w:t xml:space="preserve">- </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r>', 1)
+        _f = _f.replace('<w:r><w:fldChar w:fldCharType="end"/></w:r>',
+                        '<w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t xml:space="preserve"> -</w:t></w:r>', 1)
+        open(_fp, "w", encoding="utf-8").write(_f)
+
 x = open(doc_path, encoding="utf-8").read()
 
 SERIF = "바탕"
@@ -269,7 +283,11 @@ for kind, val in C.BODY:
         body.append(para(drawing, jc="center", before=120, after=40, line=240, keep=True))
         body.append(para(runs(f"**그림 {fig_no}.** " + val["cap"], sz=18, font=SANS), jc="center", after=120, line=260, keeplines=True))
 
-body.append(para(runs("참고문헌", sz=24, bold=True), jc="left", before=300, after=120, keep=True))
+# 참고문헌 제목이 쪽 끝에 걸리지 않도록 새 쪽에서 시작 (REFS_NEWPAGE=0 이면 끔)
+_rh = para(runs("참고문헌", sz=24, bold=True), jc="left", before=300, after=120, keep=True)
+if os.environ.get("REFS_NEWPAGE", "1") == "1":
+    _rh = _rh.replace("<w:keepNext/>", "<w:keepNext/><w:pageBreakBefore/>", 1)
+body.append(_rh)
 for i, r in enumerate(C.REFS, 1):
     body.append(para(runs(f"[{i}] " + r, sz=17), left=440, hanging=440, after=40, line=260, jc="left"))
 
